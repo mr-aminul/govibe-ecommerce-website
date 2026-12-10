@@ -143,6 +143,7 @@
 | Date | Done | Notes |
 |------|------|-------|
 | 2026-12-10 | Plan written; parity locked (mirror Viable) | A1–A3, video upload limits, D2 watchdog done; Phase B import in progress |
+| 2026-12-11 | Published to production | Commit `0a94006` on `main`; migrations applied on GoVibe DB; PostgREST restarted; deploy + Caddy media bypass live; media backfill done (33 product + 6 site masters); https://govibe.com.bd health 200 |
 | 2026-12-10 | B1 + B2 + B3 + C5 | Add/import orders (form, sheet, CSV, picker, discount), channel column/filters/stat cards/CSV export, shop orders blocked from Pathao, Discord bulk digest, thermal + A4 + bulk invoice print, `/connect`. Pre-order bits stripped until C3. **Run `20261116120000_order_channel.sql` on GoVibe DB before deploy.** |
 | 2026-12-10 | B4 + B5 | **B4:** Website → Size chart (one global image); product editor “Size chart: Global / Custom” + “Special instructions: Off / On” (tip shows under Buy now only when On); size guide drawer on PDP uses product chart → global chart → built-in **bag** table; About page shows global image or bag table. Old `SizeChartModal` folded into the drawer + editor. `size_chart_table` written as null like Viable (table editor not ported — unused). **B5:** calmer offer forms with info tips + date/time picker; priority field gone — newest saved live delivery offer wins (checkout + ribbon); “bag” wording kept. **Run `20261208120000_…` and `20261208140000_…` on GoVibe DB before deploy — product save fails without them.** |
 
@@ -154,9 +155,10 @@
 
 When an item ships, mark its Status **Done** and add a row here.
 
-### Migrations to run on GoVibe DB before next deploy
+### Migrations (applied on GoVibe DB 2026-12-11)
 
-1. `migrations/20261112120000_preorder.sql`
-2. `migrations/20261116120000_order_channel.sql`
-3. `migrations/20261208120000_product_size_chart_and_special_instructions.sql`
-4. `migrations/20261208140000_product_size_chart_table.sql`
+1. `migrations/20261112120000_preorder.sql` — done  
+2. `migrations/20261116120000_order_channel.sql` — done  
+3. `migrations/20261208120000_product_size_chart_and_special_instructions.sql` — done  
+4. `migrations/20261208140000_product_size_chart_table.sql` — done  
+5. `migrations/20261211001000_revoke_viable_app_from_govibe_rpcs.sql` — done
