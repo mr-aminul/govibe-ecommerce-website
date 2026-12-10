@@ -7,6 +7,7 @@ import type { StaffProfile } from '@/lib/auth/session'
 import { AdminNav } from '@/components/admin/AdminNav'
 import { AdminStaffProvider } from '@/components/admin/AdminStaffContext'
 import { UnsavedChangesProvider } from '@/components/admin/unsaved-changes'
+import { ToastHost } from '@/components/ToastHost'
 
 /**
  * Authenticated admin chrome — viewport-locked shell.
@@ -122,7 +123,7 @@ export function AdminShell({
               />
             </div>
 
-            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper lg:rounded-xl lg:shadow-soft">
+            <div className="admin-panel relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-paper lg:rounded-xl lg:shadow-soft">
               <button
                 type="button"
                 className="absolute top-3 left-3 z-20 rounded-lg bg-white p-2 text-ink shadow-card lg:hidden"
@@ -142,6 +143,7 @@ export function AdminShell({
             </div>
           </div>
         </div>
+        <ToastHost placement="top-center" />
       </UnsavedChangesProvider>
     </AdminStaffProvider>
   )

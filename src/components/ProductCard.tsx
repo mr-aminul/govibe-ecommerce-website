@@ -17,7 +17,8 @@ import { DiscountChip } from '@/components/DiscountChip'
 import { SafeImage } from '@/components/SafeImage'
 import { enterTransition, springHover } from '@/lib/motion'
 import { useCart } from '@/context/CartContext'
-import { trackAddToCart } from '@/lib/analytics/events'
+import { trackAddToCart, trackAddToWishlist } from '@/lib/analytics/events'
+import { isProductPreorderEnabled } from '@/lib/orders/preorder'
 
 interface ProductCardProps {
   product: Product
@@ -100,16 +101,21 @@ function ProductCardInteractive({
   const defaultSize =
     product.sizes[Math.floor(product.sizes.length / 2)] ?? product.sizes[0]
 
+  const preorderEnabled = isProductPreorderEnabled(product.preorderEnabled)
   const defaultVariant = selectedColorway
     ? variantForColorway(product.variants, selectedColorway.key, defaultSize)
     : product.variants.find((v) => v.sizeEu === defaultSize && v.stock > 0) ??
       product.variants.find((v) => v.stock > 0) ??
-      product.variants[0]
+      (preorderEnabled ? product.variants[0] : undefined)
 
   const displayImage =
     selectedColorway?.imageUrl ?? product.image
 
   const href = productPath(product.slug, selectedColorway?.key)
+  const canAdd = Boolean(
+    defaultVariant &&
+      (defaultVariant.stock >= 1 || preorderEnabled),
+  )
 
   return (
     <ProductCardView
@@ -121,10 +127,22 @@ function ProductCardInteractive({
       selectedColorKey={selectedColorway?.key ?? null}
       onSelectColor={setSelectedKey}
       wished={wished}
-      canAdd={Boolean(defaultVariant && defaultVariant.stock >= 1)}
-      onToggleWishlist={() => toggleWishlist(product.id)}
+      canAdd={canAdd}
+      onToggleWishlist={() => {
+        if (!wished) {
+          trackAddToWishlist({
+            item_id: product.id,
+            item_name: product.name,
+            item_category: product.categoryLabel || product.category,
+            price: product.price,
+            quantity: 1,
+          })
+        }
+        toggleWishlist(product.id)
+      }}
       onAddToCart={() => {
-        if (!defaultVariant || defaultVariant.stock < 1) return
+        if (!defaultVariant) return
+        if (defaultVariant.stock < 1 && !preorderEnabled) return
         addToCart(product, defaultVariant.sizeEu, 1, defaultVariant.id)
         trackAddToCart({
           item_id: product.id,
@@ -173,6 +191,19 @@ function ProductCardView({
   const showSwatches = colorways.length > 1
   const productHref =
     href ?? productPath(product.slug, selectedColorway?.key)
+  // Big photo first; tiny color peeks wait so they don't steal bandwidth.
+  const [swatchPhotosReady, setSwatchPhotosReady] = useState(false)
+
+  useEffect(() => {
+    setSwatchPhotosReady(false)
+  }, [imageSrc])
+
+  useEffect(() => {
+    if (!showSwatches || swatchPhotosReady) return
+    // Safety net if the hero never fires onLoad (cached/error).
+    const timer = window.setTimeout(() => setSwatchPhotosReady(true), 1400)
+    return () => window.clearTimeout(timer)
+  }, [showSwatches, swatchPhotosReady, imageSrc])
 
   const media = (
     <div className="relative block aspect-square overflow-hidden bg-mist/40">
@@ -190,7 +221,8 @@ function ProductCardView({
             ? ''
             : 'transition-transform duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.06]',
         ].join(' ')}
-        loading="lazy"
+        loading={index < 4 ? 'eager' : 'lazy'}
+        onLoad={() => setSwatchPhotosReady(true)}
       />
     </div>
   )
@@ -208,7 +240,7 @@ function ProductCardView({
       whileHover={springHover(reduceMotion)}
       viewport={{ once: true, margin: '-40px' }}
       transition={enterTransition(reduceMotion, index * 0.04)}
-      className="group relative flex h-full flex-col overflow-hidden rounded-[1.35rem] bg-white shadow-card transition-shadow duration-500 ease-out hover:shadow-lift"
+      className="group relative flex h-full min-w-0 flex-col overflow-hidden rounded-[1.35rem] bg-white shadow-card transition-shadow duration-500 ease-out hover:shadow-lift"
     >
       {product.badge && (
         <span
@@ -245,7 +277,7 @@ function ProductCardView({
         media
       )}
 
-      <div className="flex flex-1 flex-col gap-1 px-4 pb-4 pt-3">
+      <div className="flex min-w-0 flex-1 flex-col gap-1 px-3 pb-3.5 pt-3 sm:px-4 sm:pb-4">
         {interactive ? (
           <Link href={productHref} prefetch={false}>
             {title}
@@ -297,6 +329,7 @@ function ProductCardView({
             selectedKey={selectedColorKey}
             onSelect={(key) => onSelectColor?.(key)}
             interactive={interactive && Boolean(onSelectColor)}
+            loadPhotos={swatchPhotosReady}
           />
         ) : null}
       </div>
@@ -309,11 +342,14 @@ function ColorSwatchRow({
   selectedKey,
   onSelect,
   interactive,
+  loadPhotos,
 }: {
   colorways: ProductColorwayOption[]
   selectedKey: string | null
   onSelect: (key: string) => void
   interactive: boolean
+  /** When false, keep peeks as soft placeholders so the hero can finish first. */
+  loadPhotos: boolean
 }) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const [canScrollMore, setCanScrollMore] = useState(false)
@@ -371,16 +407,7 @@ function ColorSwatchRow({
                 interactive ? 'cursor-pointer' : 'pointer-events-none',
               ].join(' ')}
             >
-              {colorway.imageUrl ? (
-                <SafeImage
-                  src={colorway.imageUrl}
-                  alt=""
-                  maxWidth={64}
-                  loading="lazy"
-                  className="absolute inset-0 h-full w-full object-cover"
-                  draggable={false}
-                />
-              ) : colorway.colorHex ? (
+              {colorway.colorHex ? (
                 <span
                   className="absolute inset-0"
                   style={{ backgroundColor: colorway.colorHex }}
@@ -390,6 +417,21 @@ function ColorSwatchRow({
                   {(colorway.name ?? '?').slice(0, 1)}
                 </span>
               )}
+              {loadPhotos && colorway.imageUrl ? (
+                <SafeImage
+                  src={colorway.imageUrl}
+                  alt=""
+                  maxWidth={64}
+                  loading="lazy"
+                  decoding="async"
+                  className="absolute inset-0 h-full w-full object-cover opacity-0 transition-opacity duration-300 ease-out"
+                  style={{ transitionDelay: `${Math.min(index, 8) * 45}ms` }}
+                  onLoad={(event) => {
+                    event.currentTarget.style.opacity = '1'
+                  }}
+                  draggable={false}
+                />
+              ) : null}
             </button>
           )
         })}

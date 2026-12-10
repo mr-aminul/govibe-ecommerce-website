@@ -15,13 +15,20 @@ const nextConfig: NextConfig = {
       },
     ],
   },
+  // Soft-nav revisits reuse the client RSC cache (mutations still router.refresh).
   experimental: {
     staleTimes: {
       dynamic: 30,
       static: 180,
     },
+    // Largest upload is a 24MB hero video (SITE_VIDEO_MAX_BYTES), plus
+    // multipart overhead. Both limits must cover it: middleware truncates
+    // proxied bodies at middlewareClientMaxBodySize (default 10MB) before
+    // the action runs, which corrupts the form and throws
+    // "Unexpected end of form" in production.
+    middlewareClientMaxBodySize: '26mb',
     serverActions: {
-      bodySizeLimit: '15mb',
+      bodySizeLimit: '26mb',
     },
   },
 }

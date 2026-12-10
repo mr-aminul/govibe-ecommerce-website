@@ -105,6 +105,7 @@ function mapProduct(
     colors,
     sizes,
     requiresSize: row.requires_size !== false,
+    preorderEnabled: row.preorder_enabled !== false,
     variants: variantViews,
     badge: parseBadge(row.badge),
     description: row.description,
@@ -112,7 +113,9 @@ function mapProduct(
     note: row.note?.trim() || undefined,
     materials: row.materials?.trim() || undefined,
     careInfo: row.care_info?.trim() || undefined,
-    sizeChartUrl: row.size_chart_path
+    specialInstructionsEnabled: Boolean(row.special_instructions_enabled),
+    sizeChartPath: row.size_chart_path?.trim() || undefined,
+    sizeChartUrl: row.size_chart_path?.trim()
       ? resolveMediaUrl(row.size_chart_path, 'image')
       : undefined,
     featured: row.featured,
@@ -249,7 +252,7 @@ const RELATED_SALES_STATUSES = [
 
 /**
  * Active products for shop / home (optionally filtered by category slug).
- * Cached on Vercel Data Cache; purged on catalog writes via `store-catalog`.
+ * Cached via Next `unstable_cache`; purged on catalog writes via `store-catalog`.
  */
 export async function listStoreProducts(options?: {
   categorySlug?: string
@@ -299,6 +302,44 @@ export async function listStoreProducts(options?: {
       featuredOnly ? '1' : '0',
       limit != null ? String(limit) : '',
     ],
+    {
+      revalidate: STORE_CACHE_REVALIDATE,
+      tags: [STORE_CATALOG_TAG],
+    },
+  )()
+}
+
+/**
+ * Home sections only need the merchandised IDs — not the full catalog.
+ * Order follows `ids` (duplicates ignored).
+ */
+export async function listStoreProductsByIds(
+  ids: string[],
+): Promise<Product[]> {
+  if (!isDbConfigured()) return []
+
+  const orderedIds = [...new Set(ids.map((id) => id.trim()).filter(Boolean))]
+  if (orderedIds.length === 0) return []
+
+  const idsKey = orderedIds.join(',')
+
+  return unstable_cache(
+    async (): Promise<Product[]> => {
+      const db = createServiceClient()
+      const { data, error } = await db
+        .from('products')
+        .select('*')
+        .in('id', orderedIds)
+        .eq('active', true)
+
+      if (error || !data) return []
+      const byId = new Map(data.map((row) => [row.id, row]))
+      const ordered = orderedIds
+        .map((id) => byId.get(id))
+        .filter((row): row is ProductRow => Boolean(row))
+      return loadProductBundles(ordered, { client: db })
+    },
+    ['store-products-by-ids', idsKey],
     {
       revalidate: STORE_CACHE_REVALIDATE,
       tags: [STORE_CATALOG_TAG],
@@ -712,6 +753,117 @@ export function listPromoPickerProducts() {
   )()
 }
 
+export type OrderImportPickerVariant = {
+  id: string
+  sizeEu: number
+  color: string
+  colorHex: string | null
+  imageUrl: string | null
+  stock: number
+  sku: string | null
+  unitPrice: number
+}
+
+export type OrderImportPickerProduct = {
+  id: string
+  name: string
+  slug: string
+  image: string
+  price: number
+  variants: OrderImportPickerVariant[]
+}
+
+/**
+ * Active products + active variants for admin order item picking (cached ~30s).
+ */
+export function listOrderImportPickerCatalog() {
+  return unstable_cache(
+    async (): Promise<OrderImportPickerProduct[]> => {
+      const admin = createServiceClient()
+      const [{ data: products }, { data: media }, { data: variants }] =
+        await Promise.all([
+          admin
+            .from('products')
+            .select('id, name, slug, price')
+            .eq('active', true)
+            .order('name', { ascending: true }),
+          admin
+            .from('product_media')
+            .select(
+              'product_id, storage_path, sort_order, color, color_hex',
+            )
+            .eq('media_type', 'image')
+            .order('sort_order', { ascending: true }),
+          admin
+            .from('product_variants')
+            .select(
+              'id, product_id, size_eu, color, color_hex, sku, stock, price_override, active',
+            )
+            .eq('active', true)
+            .order('size_eu', { ascending: true }),
+        ])
+
+      const primaryImageByProduct = new Map<string, string>()
+      const colorImageByProduct = new Map<string, string>()
+      const colorHexByProduct = new Map<string, string>()
+      for (const row of media ?? []) {
+        const url = resolveMediaUrl(row.storage_path, 'image')
+        if (!primaryImageByProduct.has(row.product_id)) {
+          primaryImageByProduct.set(row.product_id, url)
+        }
+        const colorName = (row.color ?? '').trim().toLowerCase()
+        if (!colorName) continue
+        const colorKey = `${row.product_id}:${colorName}`
+        if (!colorImageByProduct.has(colorKey)) {
+          colorImageByProduct.set(colorKey, url)
+        }
+        const hex = normalizeColorHex(row.color_hex)
+        if (hex && !colorHexByProduct.has(colorKey)) {
+          colorHexByProduct.set(colorKey, hex)
+        }
+      }
+
+      const priceByProduct = new Map(
+        (products ?? []).map((product) => [product.id, Number(product.price)]),
+      )
+      const variantsByProduct = new Map<string, OrderImportPickerVariant[]>()
+      for (const row of variants ?? []) {
+        const list = variantsByProduct.get(row.product_id) ?? []
+        const productPrice = priceByProduct.get(row.product_id) ?? 0
+        const color = (row.color ?? '').trim() || 'Default'
+        const colorKey = `${row.product_id}:${color.toLowerCase()}`
+        list.push({
+          id: row.id,
+          sizeEu: Number(row.size_eu),
+          color,
+          colorHex:
+            normalizeColorHex(row.color_hex) ??
+            colorHexByProduct.get(colorKey) ??
+            null,
+          imageUrl: colorImageByProduct.get(colorKey) ?? null,
+          stock: Number(row.stock),
+          sku: row.sku,
+          unitPrice: Number(row.price_override ?? productPrice),
+        })
+        variantsByProduct.set(row.product_id, list)
+      }
+
+      return (products ?? [])
+        .map((row) => ({
+          id: row.id,
+          name: row.name,
+          slug: row.slug,
+          image: primaryImageByProduct.get(row.id) ?? MEDIA_FALLBACK,
+          price: Number(row.price),
+          variants: variantsByProduct.get(row.id) ?? [],
+        }))
+        .filter((product) => product.variants.length > 0)
+    },
+    ['order-import-picker-catalog-v2'],
+    { revalidate: 30, tags: ['admin-products'] },
+  )()
+}
+
 /**
  * Catalog home KPI counts (cached ~30s).
  */
@@ -736,7 +888,7 @@ export function getCatalogCounts() {
 }
 
 const ADMIN_PRODUCT_DETAIL_SELECT =
-  'id, name, slug, description, subtitle, note, materials, care_info, price, compare_at, weight_kg, category_id, badge, featured, active, seo_title, seo_description, related_product_ids, related_products_auto' as const
+  'id, name, slug, description, subtitle, note, materials, care_info, price, compare_at, weight_kg, category_id, badge, featured, active, seo_title, seo_description, related_product_ids, related_products_auto, size_chart_path, size_chart_table, special_instructions_enabled, requires_size, preorder_enabled' as const
 
 /**
  * Cached product core row for the admin edit page.

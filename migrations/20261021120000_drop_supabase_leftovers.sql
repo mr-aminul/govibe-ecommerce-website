@@ -473,7 +473,7 @@ comment on function public.admin_logistics_analytics() is
 
 revoke all on function public.admin_sales_analytics(timestamptz, timestamptz) from public;
 revoke all on function public.admin_logistics_analytics() from public;
--- PostgREST DB roles (govibe_app for GoVibe; service_role / viable_app on shared hosts)
+-- PostgREST DB roles (govibe_app for GoVibe; service_role leftover name on some hosts)
 do $$
 begin
   if exists (select 1 from pg_roles where rolname = 'govibe_app') then
@@ -483,10 +483,6 @@ begin
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant execute on function public.admin_sales_analytics(timestamptz, timestamptz) to service_role;
     grant execute on function public.admin_logistics_analytics() to service_role;
-  end if;
-  if exists (select 1 from pg_roles where rolname = 'viable_app') then
-    grant execute on function public.admin_sales_analytics(timestamptz, timestamptz) to viable_app;
-    grant execute on function public.admin_logistics_analytics() to viable_app;
   end if;
 end $$;
 
@@ -499,8 +495,5 @@ begin
   end if;
   if exists (select 1 from pg_roles where rolname = 'service_role') then
     grant execute on function public.record_site_visit(text) to service_role;
-  end if;
-  if exists (select 1 from pg_roles where rolname = 'viable_app') then
-    grant execute on function public.record_site_visit(text) to viable_app;
   end if;
 end $$;

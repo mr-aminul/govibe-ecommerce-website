@@ -5,7 +5,7 @@ Next.js storefront + Admin/Manager ops for **GoVibe** (men’s bags & everyday c
 ## Stack
 
 - **App:** Next.js 15 (App Router) + TypeScript + Tailwind v4 + Framer Motion
-- **Host:** VPS (Caddy + systemd Next.js)
+- **Host:** Contabo VPS shared with Viable (Caddy + systemd Next.js) — **not Vercel**
 - **DB / API:** GoVibe Postgres via dedicated PostgREST (`/govibe-rest`) — isolated from Viable
 - **Media:** MinIO buckets `govibe-product-images`, `govibe-product-videos`, `govibe-site-media` on `s3.storage.inventivelab.bd`
 - **Admin backup:** `/admin/backup` downloads DB + media zip (admin only)
@@ -47,7 +47,7 @@ Scripts set `NODE_EXTRA_CA_CERTS=./certs/forward-trust-root.pem` for local TLS i
 
 ## Deploy (VPS)
 
-Production: **https://govibe.inventivelab.bd**
+Production: **https://govibe.com.bd** (+ `www` → apex). This app is **not** hosted on Vercel.
 
 On the server (`/var/www/govibe`):
 
@@ -55,7 +55,14 @@ On the server (`/var/www/govibe`):
 sudo bash scripts/deploy-vps.sh
 ```
 
-That pulls `main`, builds, and restarts `govibe-web.service`. It also applies a memory cap, a **nightly restart** (03:25), and a **weekly** `.next/cache` wipe. Caddy terminates HTTPS and reverse-proxies to `127.0.0.1:3003`. Production secrets live in `/var/www/govibe/.env.local` (not in git).
+That pulls `main`, builds, and restarts `govibe-web.service`. It also installs `scripts/caddy/govibe-web.caddy` → `/etc/caddy/conf.d/` (HTTPS, app on `127.0.0.1:3003`, and `/api/media/govibe-*` served straight from MinIO `:9000` instead of Node), a memory cap, a health watchdog, and a **nightly restart** (03:25). Production secrets live in `/var/www/govibe/.env.local` (not in git).
+
+Before first switching media to Caddy, generate any missing smaller photo sizes:
+
+```bash
+node scripts/backfill-media-variants.mjs                          # govibe-product-images
+node scripts/backfill-media-variants.mjs --bucket=govibe-site-media
+```
 
 ## Isolation vs Viable
 

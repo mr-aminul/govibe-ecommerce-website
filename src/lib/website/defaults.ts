@@ -9,6 +9,7 @@ import type {
 } from '@/lib/website/types'
 
 export const DEFAULT_MARKETING_POPUP: MarketingPopupContent = {
+  id: 'default',
   enabled: false,
   image: '',
   alt: 'Special offer',
@@ -20,12 +21,15 @@ export const DEFAULT_MARKETING_POPUP: MarketingPopupContent = {
   campaignKey: 'default',
 }
 
+/** Empty list until an admin adds campaigns. */
+export const DEFAULT_MARKETING_POPUPS: MarketingPopupContent[] = []
+
 export const DEFAULT_HOME_SECTIONS: HomePageContent['sections'] = {
   hero: true,
   categories: true,
   promoDual: true,
   mostPopular: true,
-  foamCrocs: true,
+  everydayCarry: true,
   saleBanner: true,
   whatsapp: true,
   brandStrip: true,
@@ -36,7 +40,7 @@ export const DEFAULT_HOME_CONTENT: HomePageContent = {
   sections: { ...DEFAULT_HOME_SECTIONS },
   hero: {
     mediaMode: 'image',
-    image: '/images/hero.png',
+    image: '/images/hero.webp',
     video: '',
     slides: [
       {
@@ -88,7 +92,7 @@ export const DEFAULT_HOME_CONTENT: HomePageContent = {
       '22222222-2222-4222-8222-222222222204',
     ],
   },
-  foamCrocs: {
+  everydayCarry: {
     title: 'Everyday carry',
     subtitle: 'Slings, belt bags, and go-anywhere packs.',
     productIds: [
@@ -105,7 +109,7 @@ export const DEFAULT_HOME_CONTENT: HomePageContent = {
     highlight: '40% off',
     bodyAfter: ' select backpacks & messengers',
     cta: { label: 'Shop the sale', href: '/shop?sale=1' },
-    image: '/images/promo-autumn.png',
+    image: '/images/promo-autumn.webp',
     bigText: '40%',
   },
   whatsapp: {
@@ -119,7 +123,7 @@ export const DEFAULT_HOME_CONTENT: HomePageContent = {
     title: 'Built for the way you actually move',
     body: `No bulky handbags. Just men's backpacks, messengers, crossbodies, and street-ready slings — curated for Bangladesh's style-forward crowd. Trusted by ${BRAND.followers}+ on Facebook with a ${BRAND.recommend} recommend rate.`,
     cta: { label: 'Our story', href: '/about' },
-    image: '/images/hero.png',
+    image: '/images/hero.webp',
   },
   trust: [
     { title: '100% Authentic', text: 'Direct from GoVibe' },
@@ -254,5 +258,6 @@ export const DEFAULT_SITE_CONTENT: SiteContent = {
     authenticLabel: 'Authentic:',
     authenticText: 'Genuine GoVibe urban crossbodies & pouches',
   },
-  marketingPopup: { ...DEFAULT_MARKETING_POPUP },
+  sizeChartImage: '',
+  marketingPopups: [...DEFAULT_MARKETING_POPUPS],
 }

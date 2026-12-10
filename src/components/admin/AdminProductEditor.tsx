@@ -1,17 +1,31 @@
 'use client'
 
-import { useMemo, useState, useTransition } from 'react'
+import { useMemo, useRef, useState, useTransition } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { ArrowLeft, Heart, Info, RotateCcw, Star, Truck } from 'lucide-react'
-import { SizeChartModal } from '@/components/SizeChartModal'
+import {
+  ArrowLeft,
+  Heart,
+  ImagePlus,
+  Info,
+  Loader2,
+  RotateCcw,
+  Star,
+  Truck,
+  X,
+} from 'lucide-react'
 import { SizeOptionButton } from '@/components/SizeOptionButton'
 import {
   saveProductVariants,
   saveRelatedProducts,
   updateProduct,
 } from '@/lib/catalog/actions/products'
+import {
+  clearProductSizeChart,
+  uploadProductSizeChart,
+} from '@/lib/catalog/actions/media'
+import { prepareMediaFileForUpload } from '@/lib/catalog/compress-image-client'
 import { slugify } from '@/lib/catalog/slug'
 import { adminProductPath } from '@/lib/admin/paths'
 import type { AdminProductView, RelatedPickerProduct } from '@/lib/catalog/queries'
@@ -62,6 +76,8 @@ type AdminProductEditorProps = {
   initialVariants: VariantDraft[]
   relatedCatalog: RelatedPickerProduct[]
   initialRelatedIds: string[]
+  /** Global size chart image URL (site media). */
+  globalSizeChartUrl?: string
   /** Fresh draft from “New product” — keep slug in sync until they edit it. */
   freshDraft?: boolean
 }
@@ -77,10 +93,13 @@ export function AdminProductEditor({
   initialVariants,
   relatedCatalog,
   initialRelatedIds,
+  globalSizeChartUrl = '',
   freshDraft = false,
 }: AdminProductEditorProps) {
   const router = useRouter()
   const [pending, startTransition] = useTransition()
+  const [uploadingChart, startChartUpload] = useTransition()
+  const sizeChartInputRef = useRef<HTMLInputElement>(null)
   const [error, setError] = useState<string | null>(() => {
     if (!product.active) return null
     return validateVariantDrafts(
@@ -96,6 +115,20 @@ export function AdminProductEditor({
   const [description, setDescription] = useState(product.description)
   const [subtitle, setSubtitle] = useState(product.subtitle ?? '')
   const [note, setNote] = useState(product.note ?? '')
+  const [specialInstructionsEnabled, setSpecialInstructionsEnabled] = useState(
+    Boolean(product.specialInstructionsEnabled),
+  )
+  const [useCustomSizeChart, setUseCustomSizeChart] = useState(
+    Boolean(product.sizeChartPath),
+  )
+  const [sizeChartOpen, setSizeChartOpen] = useState(
+    Boolean(product.sizeChartPath),
+  )
+  const [specialInstructionsOpen, setSpecialInstructionsOpen] = useState(
+    Boolean(product.specialInstructionsEnabled),
+  )
+  const [sizeChartPath, setSizeChartPath] = useState(product.sizeChartPath ?? '')
+  const [sizeChartUrl, setSizeChartUrl] = useState(product.sizeChartUrl ?? '')
   const [materials, setMaterials] = useState(product.materials ?? '')
   const [careInfo, setCareInfo] = useState(product.careInfo ?? '')
   const [price, setPrice] = useState(String(product.price))
@@ -119,6 +152,9 @@ export function AdminProductEditor({
   const [requiresSize, setRequiresSize] = useState(
     product.requiresSize !== false,
   )
+  const [preorderEnabled, setPreorderEnabled] = useState(
+    product.preorderEnabled !== false,
+  )
   const [relatedIds, setRelatedIds] = useState<string[]>(initialRelatedIds)
   const [relatedAuto, setRelatedAuto] = useState(
     Boolean(product.relatedProductsAuto),
@@ -126,10 +162,6 @@ export function AdminProductEditor({
 
   const [size, setSize] = useState<number | null>(null)
   const [colorIndex, setColorIndex] = useState<number | null>(0)
-  const [sizeChartOpen, setSizeChartOpen] = useState(false)
-  const [sizeChartUrl, setSizeChartUrl] = useState<string | null>(
-    product.sizeChartUrl ?? null,
-  )
 
   const draft = useMemo(
     () => ({
@@ -138,6 +170,9 @@ export function AdminProductEditor({
       description,
       subtitle,
       note,
+      specialInstructionsEnabled,
+      useCustomSizeChart,
+      sizeChartPath,
       materials,
       careInfo,
       price,
@@ -150,6 +185,7 @@ export function AdminProductEditor({
       seoTitle,
       seoDescription,
       requiresSize,
+      preorderEnabled,
       variantRows,
       relatedIds,
       relatedAuto,
@@ -160,6 +196,9 @@ export function AdminProductEditor({
       description,
       subtitle,
       note,
+      specialInstructionsEnabled,
+      useCustomSizeChart,
+      sizeChartPath,
       materials,
       careInfo,
       price,
@@ -172,6 +211,7 @@ export function AdminProductEditor({
       seoTitle,
       seoDescription,
       requiresSize,
+      preorderEnabled,
       variantRows,
       relatedIds,
       relatedAuto,
@@ -307,6 +347,14 @@ export function AdminProductEditor({
     formData.set('description', description)
     formData.set('subtitle', subtitle)
     formData.set('note', note)
+    formData.set(
+      'special_instructions_enabled',
+      specialInstructionsEnabled ? 'true' : 'false',
+    )
+    formData.set(
+      'use_custom_size_chart',
+      useCustomSizeChart ? 'true' : 'false',
+    )
     formData.set('materials', materials)
     formData.set('care_info', careInfo)
     formData.set('price', price)
@@ -317,6 +365,7 @@ export function AdminProductEditor({
     formData.set('seo_title', seoTitle)
     formData.set('seo_description', seoDescription)
     formData.set('requires_size', requiresSize ? 'true' : 'false')
+    formData.set('preorder_enabled', preorderEnabled ? 'true' : 'false')
     if (featured) formData.set('featured', 'on')
     if (active) formData.set('active', 'on')
 
@@ -370,6 +419,55 @@ export function AdminProductEditor({
     })
   }
 
+  const setSizeChartMode = (custom: boolean) => {
+    setUseCustomSizeChart(custom)
+    setSizeChartOpen(true)
+  }
+
+  const setSpecialInstructionsMode = (enabled: boolean) => {
+    setSpecialInstructionsEnabled(enabled)
+    setSpecialInstructionsOpen(enabled)
+  }
+
+  const onPickSizeChart = (file: File | undefined) => {
+    if (!file) return
+    setError(null)
+    startChartUpload(async () => {
+      try {
+        const prepared = await prepareMediaFileForUpload(file, { square: false })
+        const formData = new FormData()
+        formData.set('file', prepared.file)
+        const result = await uploadProductSizeChart(product.id, formData)
+        if (!result.ok) {
+          setError(result.error)
+          return
+        }
+        setSizeChartPath(result.data!.path)
+        setSizeChartUrl(result.data!.url)
+        setUseCustomSizeChart(true)
+        setSuccess('Size chart uploaded.')
+        router.refresh()
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Upload failed.')
+      }
+    })
+  }
+
+  const onClearSizeChart = () => {
+    setError(null)
+    startChartUpload(async () => {
+      const result = await clearProductSizeChart(product.id)
+      if (!result.ok) {
+        setError(result.error)
+        return
+      }
+      setSizeChartPath('')
+      setSizeChartUrl('')
+      setSuccess('Size chart removed.')
+      router.refresh()
+    })
+  }
+
   const toggleLive = () => {
     if (active) {
       setActive(false)
@@ -409,6 +507,38 @@ export function AdminProductEditor({
             />
             Featured
           </label>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={preorderEnabled}
+            aria-label="Pre-order when sold out"
+            disabled={pending}
+            onClick={() => setPreorderEnabled((prev) => !prev)}
+            className={[
+              'inline-flex items-center gap-2.5 rounded-full border bg-white px-3 py-2 text-[12px] font-medium disabled:opacity-60',
+              preorderEnabled
+                ? 'border-navy text-ink'
+                : 'border-cloud text-ink',
+            ].join(' ')}
+            title="When on, sold-out sizes can be pre-ordered for ৳500 advance"
+          >
+            <span className={preorderEnabled ? 'text-navy' : 'text-mute'}>
+              Pre-order
+            </span>
+            <span
+              className={[
+                'relative h-5 w-9 shrink-0 rounded-full transition-colors duration-200',
+                preorderEnabled ? 'bg-navy' : 'bg-cloud',
+              ].join(' ')}
+            >
+              <span
+                className={[
+                  'absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-200',
+                  preorderEnabled ? 'translate-x-4' : 'translate-x-0',
+                ].join(' ')}
+              />
+            </span>
+          </button>
           <button
             type="button"
             role="switch"
@@ -625,33 +755,14 @@ export function AdminProductEditor({
             </div>
           ) : null}
 
-          <label className="mt-6 block">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-mute">
-              Note (optional)
-            </span>
-            <div className="mt-1.5 flex items-start gap-2.5 rounded-xl bg-sky-50 px-3.5 py-3">
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
-              <input
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="e.g. Customers report this model runs small"
-                className="w-full border-0 bg-transparent p-0 text-[13px] text-ink outline-none placeholder:text-mute"
-              />
-            </div>
-          </label>
-
           <div className="mt-7">
             {requiresSize ? (
               <>
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-[13px] font-semibold text-ink">Size (EU)</p>
-                  <button
-                    type="button"
-                    onClick={() => setSizeChartOpen(true)}
-                    className="text-[12px] font-medium text-navy underline-offset-2 hover:underline"
-                  >
+                  <span className="text-[12px] font-medium text-navy">
                     Size chart
-                  </button>
+                  </span>
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {(sizesForColor.length > 0 ? sizesForColor : product.sizes)
@@ -683,6 +794,123 @@ export function AdminProductEditor({
                 One size — shoppers won’t pick a size on the product page.
               </p>
             )}
+
+            <div className="mt-4 border-t border-cloud">
+              <ProductAccordion
+                title="Size chart"
+                open={sizeChartOpen}
+                onOpenChange={setSizeChartOpen}
+                headerEnd={
+                  <div className="flex flex-wrap items-center gap-3">
+                    {!useCustomSizeChart ? (
+                      <Link
+                        href="/admin/website/size-chart"
+                        className="rounded-full border border-cloud bg-white px-2.5 py-1 text-[11px] font-semibold text-navy transition hover:border-navy/30"
+                      >
+                        Edit global size chart
+                      </Link>
+                    ) : null}
+                    <div
+                      role="radiogroup"
+                      aria-label="Size chart"
+                      className="flex flex-wrap gap-3"
+                    >
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] font-medium text-ink">
+                        <input
+                          type="radio"
+                          name="size-chart-mode"
+                          checked={!useCustomSizeChart}
+                          disabled={pending}
+                          onChange={() => setSizeChartMode(false)}
+                          className="h-3.5 w-3.5 accent-navy"
+                        />
+                        Global
+                      </label>
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] font-medium text-ink">
+                        <input
+                          type="radio"
+                          name="size-chart-mode"
+                          checked={useCustomSizeChart}
+                          disabled={pending}
+                          onChange={() => setSizeChartMode(true)}
+                          className="h-3.5 w-3.5 accent-navy"
+                        />
+                        Custom
+                      </label>
+                    </div>
+                  </div>
+                }
+              >
+                {useCustomSizeChart ? (
+                  <div className="group/media relative overflow-hidden rounded-xl border border-cloud bg-mist/40">
+                    {sizeChartUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={sizeChartUrl}
+                        alt="Custom size chart"
+                        className="mx-auto max-h-72 w-full object-contain"
+                      />
+                    ) : (
+                      <div className="flex min-h-40 items-center justify-center px-4 py-8 text-[13px] text-mute">
+                        Upload a size chart image for this product
+                      </div>
+                    )}
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center gap-2 p-3 opacity-0 transition-opacity duration-200 group-hover/media:pointer-events-auto group-hover/media:opacity-100 group-focus-within/media:pointer-events-auto group-focus-within/media:opacity-100">
+                      <button
+                        type="button"
+                        disabled={uploadingChart || pending}
+                        onClick={() => sizeChartInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1.5 text-[12px] font-semibold text-ink shadow-soft transition hover:bg-white disabled:opacity-60"
+                      >
+                        {uploadingChart ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <ImagePlus className="h-3.5 w-3.5" />
+                        )}
+                        {uploadingChart
+                          ? 'Uploading…'
+                          : sizeChartPath
+                            ? 'Replace'
+                            : 'Upload'}
+                      </button>
+                      {sizeChartPath ? (
+                        <button
+                          type="button"
+                          disabled={uploadingChart || pending}
+                          onClick={onClearSizeChart}
+                          className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1.5 text-[12px] font-semibold text-ink shadow-soft transition hover:bg-white disabled:opacity-60"
+                          aria-label="Remove size chart"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      ) : null}
+                    </div>
+                    <input
+                      ref={sizeChartInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif"
+                      className="hidden"
+                      onChange={(e) => {
+                        onPickSizeChart(e.target.files?.[0])
+                        e.target.value = ''
+                      }}
+                    />
+                  </div>
+                ) : globalSizeChartUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={globalSizeChartUrl}
+                    alt="Global size chart"
+                    className="mx-auto max-h-72 w-full rounded-xl border border-cloud object-contain"
+                  />
+                ) : (
+                  <p className="text-[13px] text-mute">
+                    No global size chart image yet — shoppers see the built-in
+                    bag size table.
+                  </p>
+                )}
+              </ProductAccordion>
+            </div>
           </div>
 
           <div className="mt-8 flex flex-wrap gap-3">
@@ -692,6 +920,57 @@ export function AdminProductEditor({
             <span className="inline-flex min-w-[180px] flex-1 items-center justify-center gap-2 rounded-full bg-navy/90 px-6 py-3.5 text-[14px] font-semibold text-white sm:flex-none">
               Add to bag
             </span>
+          </div>
+
+          <div className="mt-5 border-t border-cloud">
+            <ProductAccordion
+              title="Special instructions"
+              open={specialInstructionsOpen}
+              onOpenChange={setSpecialInstructionsOpen}
+              headerEnd={
+                <div
+                  role="radiogroup"
+                  aria-label="Special instructions"
+                  className="flex flex-wrap gap-3"
+                >
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] font-medium text-ink">
+                    <input
+                      type="radio"
+                      name="special-instructions-mode"
+                      checked={!specialInstructionsEnabled}
+                      disabled={pending}
+                      onChange={() => setSpecialInstructionsMode(false)}
+                      className="h-3.5 w-3.5 accent-navy"
+                    />
+                    Off
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] font-medium text-ink">
+                    <input
+                      type="radio"
+                      name="special-instructions-mode"
+                      checked={specialInstructionsEnabled}
+                      disabled={pending}
+                      onChange={() => setSpecialInstructionsMode(true)}
+                      className="h-3.5 w-3.5 accent-navy"
+                    />
+                    On
+                  </label>
+                </div>
+              }
+            >
+              {specialInstructionsEnabled ? (
+                <div className="flex items-start gap-2.5 rounded-xl bg-sky-50 px-3.5 py-3">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
+                  <textarea
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    rows={2}
+                    placeholder="e.g. Fits a 14-inch laptop. Strap length is adjustable."
+                    className="w-full resize-y border-0 bg-transparent p-0 text-[13px] text-ink outline-none placeholder:text-mute"
+                  />
+                </div>
+              ) : null}
+            </ProductAccordion>
           </div>
 
           <ul className="mt-8 space-y-3">
@@ -896,14 +1175,6 @@ export function AdminProductEditor({
           )}
         </div>
       </section>
-
-      <SizeChartModal
-        open={sizeChartOpen}
-        onClose={() => setSizeChartOpen(false)}
-        imageUrl={sizeChartUrl}
-        productId={product.id}
-        onImageChange={setSizeChartUrl}
-      />
     </div>
   )
 }

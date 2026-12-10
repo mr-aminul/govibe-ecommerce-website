@@ -357,8 +357,4 @@ begin
     grant execute on function public.admin_sales_analytics(timestamptz, timestamptz) to service_role;
     grant execute on function public.admin_logistics_analytics() to service_role;
   end if;
-  if exists (select 1 from pg_roles where rolname = 'viable_app') then
-    grant execute on function public.admin_sales_analytics(timestamptz, timestamptz) to viable_app;
-    grant execute on function public.admin_logistics_analytics() to viable_app;
-  end if;
 end $$;

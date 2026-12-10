@@ -16,6 +16,7 @@ import {
 import { colorwayKey } from '@/lib/catalog/colorway'
 import { extractDominantColor } from '@/lib/catalog/extract-dominant-color'
 import { resolveMediaUrl } from '@/lib/catalog/media-url'
+import { isProductSizeChartObject } from '@/lib/catalog/size-chart-path'
 import { optimizeProductImage } from '@/lib/catalog/optimize-image'
 import type { ActionResult } from '@/lib/catalog/types'
 import {
@@ -482,13 +483,13 @@ const SIZE_CHART_IMAGE_TYPES = [
 export async function uploadProductSizeChart(
   productId: string,
   formData: FormData,
-): Promise<ActionResult<{ url: string }>> {
+): Promise<ActionResult<{ path: string; url: string }>> {
   await requireRole(['admin', 'manager'])
   const db = await createClient()
 
   const file = formData.get('file')
   if (!(file instanceof File) || file.size === 0) {
-    return { ok: false, error: 'Choose a JPEG image to upload.' }
+    return { ok: false, error: 'Choose an image to upload.' }
   }
 
   if (!(SIZE_CHART_IMAGE_TYPES as readonly string[]).includes(file.type)) {
@@ -527,7 +528,7 @@ export async function uploadProductSizeChart(
     // Fall back to the original file if decode/encode fails.
   }
 
-  const storagePath = `${productId}/size-chart/${crypto.randomUUID()}.${ext}`
+  const storagePath = `size-charts/${productId}/${crypto.randomUUID()}.${ext}`
   const uploaded = await uploadObject({
     bucket: PRODUCT_IMAGE_BUCKET,
     path: storagePath,
@@ -553,19 +554,14 @@ export async function uploadProductSizeChart(
   }
 
   const previous = product.size_chart_path?.trim()
-  if (
-    previous &&
-    previous !== storagePath &&
-    !previous.startsWith('/') &&
-    !previous.startsWith('http')
-  ) {
-    await deleteImageWithVariants(PRODUCT_IMAGE_BUCKET, previous)
+  if (previous !== storagePath && isProductSizeChartObject(previous)) {
+    await deleteImageWithVariants(PRODUCT_IMAGE_BUCKET, previous!)
   }
 
   revalidateProduct(productId, product.slug)
   return {
     ok: true,
-    data: { url: resolveMediaUrl(storagePath, 'image') },
+    data: { path: storagePath, url: resolveMediaUrl(storagePath, 'image') },
   }
 }
 
@@ -593,12 +589,8 @@ export async function clearProductSizeChart(
 
   if (error) return { ok: false, error: error.message }
 
-  if (
-    previous &&
-    !previous.startsWith('/') &&
-    !previous.startsWith('http')
-  ) {
-    await deleteImageWithVariants(PRODUCT_IMAGE_BUCKET, previous)
+  if (isProductSizeChartObject(previous)) {
+    await deleteImageWithVariants(PRODUCT_IMAGE_BUCKET, previous!)
   }
 
   revalidateProduct(productId, product.slug)

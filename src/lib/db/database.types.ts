@@ -10,6 +10,14 @@ export type OrderStatus =
   | 'cancelled'
   | 'returned'
 export type PaymentMethod = 'cod' | 'bkash' | 'nagad'
+export type OrderChannel =
+  | 'website'
+  | 'messenger'
+  | 'whatsapp'
+  | 'phone'
+  | 'instagram'
+  | 'walk_in'
+  | 'other'
 
 /** Snapshot of a Pathao consignment archived when Resend reopens the order. */
 export type PathaoHistoryEntry = {
@@ -109,9 +117,12 @@ export interface Database {
           featured: boolean
           active: boolean
           requires_size: boolean
+          preorder_enabled: boolean
           related_product_ids: string[]
           related_products_auto: boolean
           size_chart_path: string | null
+          size_chart_table: Json | null
+          special_instructions_enabled: boolean
           seo_title: string | null
           seo_description: string | null
           created_at: string
@@ -136,9 +147,12 @@ export interface Database {
           featured?: boolean
           active?: boolean
           requires_size?: boolean
+          preorder_enabled?: boolean
           related_product_ids?: string[]
           related_products_auto?: boolean
           size_chart_path?: string | null
+          size_chart_table?: Json | null
+          special_instructions_enabled?: boolean
           seo_title?: string | null
           seo_description?: string | null
         }
@@ -308,6 +322,7 @@ export interface Database {
           order_number: string
           status: OrderStatus
           payment_method: PaymentMethod
+          channel: OrderChannel
           email: string | null
           full_name: string
           phone: string
@@ -332,6 +347,9 @@ export interface Database {
           promo_code_id: string | null
           promo_code: string | null
           discount_amount: number
+          is_preorder: boolean
+          amount_paid: number
+          amount_due: number
           notes: string | null
           paid_at: string | null
           payment_trx_id: string | null
@@ -343,6 +361,7 @@ export interface Database {
           order_number: string
           status?: OrderStatus
           payment_method?: PaymentMethod
+          channel?: OrderChannel
           email?: string | null
           full_name: string
           phone: string
@@ -367,6 +386,9 @@ export interface Database {
           promo_code_id?: string | null
           promo_code?: string | null
           discount_amount?: number
+          is_preorder?: boolean
+          amount_paid?: number
+          amount_due?: number
           notes?: string | null
           paid_at?: string | null
           payment_trx_id?: string | null
@@ -387,6 +409,7 @@ export interface Database {
           unit_price: number
           quantity: number
           weight_kg: number
+          is_preorder: boolean
           created_at: string
         }
         Insert: {
@@ -401,6 +424,7 @@ export interface Database {
           unit_price: number
           quantity: number
           weight_kg?: number
+          is_preorder?: boolean
         }
         Update: Partial<Database['public']['Tables']['order_items']['Insert']>
         Relationships: []

@@ -38,7 +38,7 @@ export function StoreProviders({
               navigation={navigation}
             />
           </Suspense>
-          <main className="flex-1">
+          <main className="min-w-0 w-full flex-1">
             <PageTransition>{children}</PageTransition>
           </main>
           <Footer logoSrc={navigation.logoSrc} />

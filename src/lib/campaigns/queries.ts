@@ -13,9 +13,9 @@ export async function listActiveCampaignsForCheckout(): Promise<CampaignRow[]> {
   const db = createServiceClient()
   const { data, error } = await db
     .from('campaigns')
-    .select('id, name, priority, active, starts_at, ends_at, rules')
+    .select('id, name, priority, active, starts_at, ends_at, rules, updated_at')
     .eq('active', true)
-    .order('priority', { ascending: false })
+    .order('updated_at', { ascending: false })
 
   if (error || !data) {
     console.error(
@@ -46,12 +46,12 @@ const getAnnouncementCached = unstable_cache(
     if (!campaign?.name.trim()) return null
     return `${campaign.name.trim()} · WhatsApp ${site.brand.phone}`
   },
-  ['campaigns-announcement-v2'],
+  ['campaigns-announcement-v3'],
   // Indefinite until campaign/website admin saves purge the tag.
   { tags: [CAMPAIGNS_ANNOUNCEMENT_TAG], revalidate: false },
 )
 
-/** Storefront top ribbon copy from the highest-priority live campaign. */
+/** Storefront top ribbon copy from the newest live campaign. */
 export const getStorefrontAnnouncement = cache(
   async (): Promise<string | null> => getAnnouncementCached(),
 )
@@ -66,8 +66,7 @@ export async function listCampaignsAdmin(): Promise<
     .select(
       'id, name, priority, active, starts_at, ends_at, rules, created_at, updated_at',
     )
-    .order('priority', { ascending: false })
-    .order('created_at', { ascending: false })
+    .order('updated_at', { ascending: false })
 
   if (error || !data) {
     console.error('[campaigns] list admin', error)

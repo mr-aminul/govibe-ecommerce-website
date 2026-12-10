@@ -373,7 +373,7 @@ export function WebsiteHomeEditor({
   >({})
   const [showHeroMediaControls, setShowHeroMediaControls] = useState(false)
   const [productPicker, setProductPicker] = useState<
-    null | 'mostPopular' | 'foamCrocs'
+    null | 'mostPopular' | 'everydayCarry'
   >(null)
   const productPickerTitleId = useId()
 
@@ -384,9 +384,9 @@ export function WebsiteHomeEditor({
     () => pickHomeSectionProducts(products, content.mostPopular.productIds),
     [products, content.mostPopular.productIds],
   )
-  const foamPicks = useMemo(
-    () => pickHomeSectionProducts(products, content.foamCrocs.productIds),
-    [products, content.foamCrocs.productIds],
+  const everydayPicks = useMemo(
+    () => pickHomeSectionProducts(products, content.everydayCarry.productIds),
+    [products, content.everydayCarry.productIds],
   )
 
   useEffect(() => {
@@ -575,7 +575,7 @@ export function WebsiteHomeEditor({
                       onChange={(path) => setHero({ video: path })}
                       accept="video"
                       label="Upload looping video"
-                      fallback="/images/hero.png"
+                      fallback="/images/hero.webp"
                     />
                   </div>
                 ) : null}
@@ -706,7 +706,7 @@ export function WebsiteHomeEditor({
                               ...hero.slides,
                               {
                                 id: String(Date.now()),
-                                src: hero.image || '/images/hero.png',
+                                src: hero.image || '/images/hero.webp',
                                 alt: '',
                               },
                             ],
@@ -1010,35 +1010,35 @@ export function WebsiteHomeEditor({
           </section>
         </SectionFrame>
 
-        <SectionFrame enabled={content.sections.foamCrocs}>
+        <SectionFrame enabled={content.sections.everydayCarry}>
           <section className="bg-sand/80 py-14 md:py-16">
             <div className="mx-auto max-w-7xl px-4 md:px-6 lg:px-8">
               <SectionToggleBar
                 title="Everyday carry"
-                enabled={content.sections.foamCrocs}
+                enabled={content.sections.everydayCarry}
                 onEnabledChange={(enabled) =>
-                  setSectionEnabled('foamCrocs', enabled)
+                  setSectionEnabled('everydayCarry', enabled)
                 }
               />
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0 flex-1">
                   <WysiwygInput
-                    value={content.foamCrocs.title}
+                    value={content.everydayCarry.title}
                     onChange={(e) =>
                       setContent((p) => ({
                         ...p,
-                        foamCrocs: { ...p.foamCrocs, title: e.target.value },
+                        everydayCarry: { ...p.everydayCarry, title: e.target.value },
                       }))
                     }
                     className="font-display text-3xl font-extrabold tracking-tight text-ink md:text-4xl"
                   />
                   <WysiwygInput
-                    value={content.foamCrocs.subtitle}
+                    value={content.everydayCarry.subtitle}
                     onChange={(e) =>
                       setContent((p) => ({
                         ...p,
-                        foamCrocs: {
-                          ...p.foamCrocs,
+                        everydayCarry: {
+                          ...p.everydayCarry,
                           subtitle: e.target.value,
                         },
                       }))
@@ -1047,12 +1047,12 @@ export function WebsiteHomeEditor({
                   />
                 </div>
                 <EditProductsButton
-                  count={content.foamCrocs.productIds.length}
-                  onClick={() => setProductPicker('foamCrocs')}
+                  count={content.everydayCarry.productIds.length}
+                  onClick={() => setProductPicker('everydayCarry')}
                 />
               </div>
               <div className="mt-9 grid grid-cols-2 gap-3 md:gap-5 lg:grid-cols-4">
-                {foamPicks.map((listing, i) => (
+                {everydayPicks.map((listing, i) => (
                   <ProductCard
                     key={listing.listingKey}
                     product={listing.product}
@@ -1478,7 +1478,7 @@ export function WebsiteHomeEditor({
       <HomeProductPickerDrawer
         open={productPicker !== null}
         title={
-          productPicker === 'foamCrocs'
+          productPicker === 'everydayCarry'
             ? 'Everyday carry products'
             : 'Most popular products'
         }
@@ -1486,15 +1486,15 @@ export function WebsiteHomeEditor({
                   hint={`Pick up to ${HOME_SECTION_PRODUCT_CAP} products (order = display order). Each color shows as its own tile (capped at ${HOME_SECTION_PRODUCT_CAP}). Leave empty to hide this grid.`}
         catalog={catalog}
         selectedIds={
-          productPicker === 'foamCrocs'
-            ? content.foamCrocs.productIds
+          productPicker === 'everydayCarry'
+            ? content.everydayCarry.productIds
             : content.mostPopular.productIds
         }
         onChange={(productIds) => {
-          if (productPicker === 'foamCrocs') {
+          if (productPicker === 'everydayCarry') {
             setContent((p) => ({
               ...p,
-              foamCrocs: { ...p.foamCrocs, productIds },
+              everydayCarry: { ...p.everydayCarry, productIds },
             }))
             return
           }

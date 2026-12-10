@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { motion } from 'framer-motion'
 import { ArrowRight, Mail, MapPin, Phone } from 'lucide-react'
-import { SIZE_CHART_ROWS } from '@/lib/catalog/size-chart'
+import { BagSizeChartTable } from '@/components/BagSizeChartTable'
 import { useSiteSettings } from '@/context/SiteSettingsContext'
 import { LazyMapsEmbed } from '@/components/LazyMapsEmbed'
 import { SafeImage } from '@/components/SafeImage'
@@ -11,7 +11,10 @@ import { resolveSiteMediaUrl } from '@/lib/website/media-url'
 import type { AboutPageContent } from '@/lib/website/types'
 
 export function AboutPage({ content }: { content: AboutPageContent }) {
-  const { brand } = useSiteSettings()
+  const { brand, sizeChartImage } = useSiteSettings()
+  const sizeChartUrl = sizeChartImage
+    ? resolveSiteMediaUrl(sizeChartImage, '')
+    : ''
   return (
     <>
       <section className="relative overflow-hidden bg-navy-deep">
@@ -78,26 +81,16 @@ export function AboutPage({ content }: { content: AboutPageContent }) {
             {content.sizeGuide.subtitle}
           </p>
           <div className="mt-8 overflow-x-auto rounded-2xl border border-cloud bg-white">
-            <table className="w-full min-w-[420px] text-left text-[14px]">
-              <thead className="border-b border-cloud bg-mist/50 text-[12px] uppercase tracking-wider text-mute">
-                <tr>
-                  <th className="px-5 py-3.5 font-semibold">Size</th>
-                  <th className="px-5 py-3.5 font-semibold">Best for</th>
-                  <th className="px-5 py-3.5 font-semibold">W (cm)</th>
-                  <th className="px-5 py-3.5 font-semibold">H (cm)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {SIZE_CHART_ROWS.map((row) => (
-                  <tr key={row.size} className="border-b border-cloud last:border-0">
-                    <td className="px-5 py-3.5 font-medium">{row.size}</td>
-                    <td className="px-5 py-3.5 text-mute">{row.fit}</td>
-                    <td className="px-5 py-3.5 text-mute">{row.widthCm}</td>
-                    <td className="px-5 py-3.5 text-mute">{row.heightCm}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {sizeChartUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={sizeChartUrl}
+                alt="Size chart"
+                className="mx-auto h-auto w-full object-contain"
+              />
+            ) : (
+              <BagSizeChartTable />
+            )}
           </div>
         </div>
       </section>

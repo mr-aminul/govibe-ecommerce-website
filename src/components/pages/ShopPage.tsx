@@ -14,6 +14,14 @@ import {
 } from '@/lib/catalog/product-colorways'
 import { ProductCard } from '@/components/ProductCard'
 import type { NavigationContent } from '@/lib/website/types'
+import { DeferWhenVisible } from '@/components/DeferWhenVisible'
+import { trackSearch } from '@/lib/analytics/events'
+import { isPreorderOnlyListing } from '@/lib/orders/preorder'
+
+/** First grid rows mount immediately; the rest wait until near the viewport. */
+const EAGER_SHOP_CARDS = 8
+/** Only render this many cards at first; “Show more” reveals the next batch. */
+const SHOP_PAGE_SIZE = 24
 
 export function ShopPage({
   products,
@@ -39,14 +47,17 @@ export function ShopPage({
     return departmentCategorySlugs(navigation, categories, departmentParam)
   }, [departmentActive, departmentParam, navigation, categories])
   const saleOnly = params.get('sale') === '1'
+  const preorderOnly = params.get('preorder') === '1'
   const queryParam = params.get('q') ?? ''
   const focusSearch = params.get('focus') === 'search'
   const [sort, setSort] = useState('featured')
   const [query, setQuery] = useState(queryParam)
+  const [visibleCount, setVisibleCount] = useState(SHOP_PAGE_SIZE)
   const searchRef = useRef<HTMLInputElement>(null)
-  const departmentSlugs = departmentActive
-    ? new Set(departmentSlugsList)
-    : null
+  const departmentSlugs = useMemo(
+    () => (departmentActive ? new Set(departmentSlugsList) : null),
+    [departmentActive, departmentSlugsList],
+  )
   const chipCategories = useMemo(() => {
     if (!departmentActive || !departmentParam) return categories
     const allowed = new Set(departmentSlugsList)
@@ -79,6 +90,19 @@ export function ShopPage({
     searchRef.current?.focus()
   }, [focusSearch])
 
+  // New filter/sort/search → show the first batch again.
+  useEffect(() => {
+    setVisibleCount(SHOP_PAGE_SIZE)
+  }, [
+    category,
+    departmentParam,
+    saleOnly,
+    preorderOnly,
+    sort,
+    queryParam,
+    products,
+  ])
+
   const filtered = useMemo(() => {
     let list = products
     if (category !== 'all') {
@@ -89,6 +113,12 @@ export function ShopPage({
     if (saleOnly) list = list.filter((p) => p.badge === 'Sale' || p.compareAt)
 
     let listings = expandProductsByColorway(list)
+
+    if (preorderOnly) {
+      listings = listings.filter(({ product, colorwayKey }) =>
+        isPreorderOnlyListing(product, colorwayKey),
+      )
+    }
 
     const needle = query.trim().toLowerCase()
     if (needle) {
@@ -121,7 +151,7 @@ export function ShopPage({
       )
     }
     return listings
-  }, [category, departmentSlugs, saleOnly, sort, products, query])
+  }, [category, departmentSlugs, saleOnly, preorderOnly, sort, products, query])
 
   const setParams = (next: URLSearchParams | Record<string, string>) => {
     const qs =
@@ -145,12 +175,23 @@ export function ShopPage({
     ? findDepartmentLabel(navigation, departmentParam!)
     : null
 
+  const setPreorderOnly = () => {
+    const next = new URLSearchParams(params.toString())
+    next.delete('sale')
+    next.delete('focus')
+    if (preorderOnly) next.delete('preorder')
+    else next.set('preorder', '1')
+    setParams(next)
+  }
+
   const commitSearch = (value: string) => {
     const next = new URLSearchParams(params.toString())
     next.delete('focus')
     const trimmed = value.trim()
-    if (trimmed) next.set('q', trimmed)
-    else next.delete('q')
+    if (trimmed) {
+      next.set('q', trimmed)
+      if (trimmed !== queryParam.trim()) trackSearch(trimmed)
+    } else next.delete('q')
     setParams(next)
   }
 
@@ -158,14 +199,20 @@ export function ShopPage({
     <div className="mx-auto max-w-7xl px-4 py-10 md:px-6 md:py-14 lg:px-8">
       <div className="max-w-2xl">
         <h1 className="font-display text-4xl font-extrabold tracking-tight text-ink md:text-5xl">
-          {saleOnly ? 'Sale' : departmentLabel ?? 'Shop'}
+          {saleOnly
+            ? 'Sale'
+            : preorderOnly
+              ? 'Pre-order'
+              : departmentLabel ?? 'Shop'}
         </h1>
         <p className="mt-2 text-[15px] text-mute">
           {saleOnly
             ? 'Limited deals on backpacks, messengers & more.'
-            : departmentActive && departmentLabel
-              ? `Shop ${departmentLabel.toLowerCase()} from the GoVibe catalog.`
-              : 'Shoes, bags, and everyday carries for every Dhaka day.'}
+            : preorderOnly
+              ? 'Sold-out styles you can book now — ৳500 advance via bKash.'
+              : departmentActive && departmentLabel
+                ? `Shop ${departmentLabel.toLowerCase()} from the GoVibe catalog.`
+                : 'Shoes, bags, and everyday carries for every Dhaka day.'}
         </p>
       </div>
 
@@ -194,11 +241,18 @@ export function ShopPage({
       <div className="mt-6 flex flex-col gap-4 border-b border-cloud pb-6 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <FilterChip
-            active={category === 'all' && !saleOnly && !departmentActive}
+            active={
+              category === 'all' && !saleOnly && !preorderOnly && !departmentActive
+            }
             onClick={() => {
               setParams({})
             }}
             label="All"
+          />
+          <FilterChip
+            active={preorderOnly}
+            onClick={setPreorderOnly}
+            label="Pre-order"
           />
           {chipCategories.map((c) => (
             <FilterChip
@@ -227,18 +281,50 @@ export function ShopPage({
         {filtered.length}{' '}
         {filtered.length === 1 ? 'style' : 'styles'}
         {query.trim() ? ` matching “${query.trim()}”` : ''}
+        {filtered.length > visibleCount
+          ? ` · showing ${visibleCount}`
+          : ''}
       </p>
 
       <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-10 sm:grid-cols-3 lg:grid-cols-4 lg:gap-x-6">
-        {filtered.map((listing, i) => (
-          <ProductCard
-            key={listing.listingKey}
-            product={listing.product}
-            colorwayKey={listing.colorwayKey}
-            index={i}
-          />
-        ))}
+        {filtered.slice(0, visibleCount).map((listing, i) => {
+          const card = (
+            <ProductCard
+              product={listing.product}
+              colorwayKey={listing.colorwayKey}
+              index={i}
+            />
+          )
+          if (i < EAGER_SHOP_CARDS) {
+            return <div key={listing.listingKey}>{card}</div>
+          }
+          return (
+            <DeferWhenVisible
+              key={listing.listingKey}
+              minHeight={420}
+              rootMargin="400px"
+            >
+              {card}
+            </DeferWhenVisible>
+          )
+        })}
       </div>
+
+      {filtered.length > visibleCount ? (
+        <div className="mt-10 flex justify-center">
+          <button
+            type="button"
+            onClick={() =>
+              setVisibleCount((n) =>
+                Math.min(n + SHOP_PAGE_SIZE, filtered.length),
+              )
+            }
+            className="rounded-full bg-navy px-6 py-3 text-[14px] font-semibold text-white transition hover:bg-navy-deep"
+          >
+            Show more styles
+          </button>
+        </div>
+      ) : null}
 
       {filtered.length === 0 && (
         <div className="rounded-2xl border border-dashed border-cloud bg-white px-6 py-16 text-center">

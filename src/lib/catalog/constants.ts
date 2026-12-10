@@ -28,14 +28,14 @@ export const IMAGE_OPTIMIZE_WEBP_QUALITY = 78
 /** Floor quality when iterating toward the storage target. */
 export const IMAGE_OPTIMIZE_MIN_QUALITY = 55
 
-/** Soft target for stored product images (~400KB). */
-export const IMAGE_OPTIMIZE_TARGET_BYTES = 400 * 1024
+/** Soft target for stored product images (~320KB). */
+export const IMAGE_OPTIMIZE_TARGET_BYTES = 320 * 1024
 
 /** Client pre-compress longest edge (matches server). */
 export const CLIENT_IMAGE_MAX_EDGE = IMAGE_OPTIMIZE_MAX_EDGE
 
-/** Client pre-compress target before upload (~500KB keeps Server Action small). */
-export const CLIENT_IMAGE_TARGET_BYTES = 500 * 1024
+/** Client pre-compress target before upload (~400KB keeps Server Action small). */
+export const CLIENT_IMAGE_TARGET_BYTES = 400 * 1024
 
 export const ALLOWED_IMAGE_TYPES = [
   'image/jpeg',

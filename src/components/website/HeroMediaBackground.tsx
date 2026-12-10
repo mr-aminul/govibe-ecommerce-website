@@ -35,10 +35,13 @@ const VOLUME_FADE_MS = 2000
 
 function HeroVideo({
   src,
+  poster,
   className,
   showSoundToggle,
 }: {
   src: string
+  /** Still frame shown instantly while the video downloads. */
+  poster?: string
   className: string
   showSoundToggle: boolean
 }) {
@@ -46,29 +49,35 @@ function HeroVideo({
   const videoRef = useRef<HTMLVideoElement>(null)
   const fadeFrameRef = useRef<number | null>(null)
   const [isMuted, setIsMuted] = useState(true)
+  // Poster first — attach the video file after first paint / idle so landing isn’t blocked.
   const [shouldLoad, setShouldLoad] = useState(false)
+  // Empty <video> paints black in many browsers and would hide the poster.
+  const [isPlaying, setIsPlaying] = useState(false)
 
   useEffect(() => {
-    const node = containerRef.current
-    if (!node) return
+    if (shouldLoad) return
+    let cancelled = false
+    let timer: number | undefined
 
-    if (typeof IntersectionObserver === 'undefined') {
-      setShouldLoad(true)
-      return
+    const start = () => {
+      if (!cancelled) setShouldLoad(true)
     }
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setShouldLoad(true)
-          observer.disconnect()
-        }
-      },
-      { rootMargin: '120px', threshold: 0.01 },
-    )
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [])
+    // Do not compete with LCP: wait for a real gesture, or a long idle cap.
+    const onGesture = () => start()
+    window.addEventListener('pointerdown', onGesture, { once: true })
+    window.addEventListener('keydown', onGesture, { once: true })
+    window.addEventListener('touchstart', onGesture, { once: true })
+    timer = window.setTimeout(start, 6000)
+
+    return () => {
+      cancelled = true
+      window.removeEventListener('pointerdown', onGesture)
+      window.removeEventListener('keydown', onGesture)
+      window.removeEventListener('touchstart', onGesture)
+      if (timer) window.clearTimeout(timer)
+    }
+  }, [shouldLoad])
 
   const cancelVolumeFade = useCallback(() => {
     if (fadeFrameRef.current !== null) {
@@ -131,11 +140,20 @@ function HeroVideo({
     const el = videoRef.current
     if (!el) return
 
+    setIsPlaying(false)
+
+    const markPlaying = () => setIsPlaying(true)
+    el.addEventListener('playing', markPlaying)
+    el.addEventListener('loadeddata', markPlaying)
+
     // Admin / preview: keep muted looping video only.
     if (!showSoundToggle) {
       el.muted = true
       void el.play().catch(() => {})
-      return
+      return () => {
+        el.removeEventListener('playing', markPlaying)
+        el.removeEventListener('loadeddata', markPlaying)
+      }
     }
 
     let cancelled = false
@@ -162,8 +180,16 @@ function HeroVideo({
     }
 
     void (async () => {
-      const playedWithSound = await tryPlayWithSound()
-      if (cancelled || playedWithSound) return
+      // Prefer muted autoplay first — most reliable for showing picture.
+      el.muted = true
+      el.volume = 0
+      try {
+        await el.play()
+        if (!cancelled) setIsPlaying(true)
+      } catch {
+        // Autoplay blocked; poster stays visible until a gesture.
+      }
+      if (cancelled) return
       attachUnlockListeners()
     })()
 
@@ -171,6 +197,8 @@ function HeroVideo({
       cancelled = true
       cancelVolumeFade()
       removeListeners?.()
+      el.removeEventListener('playing', markPlaying)
+      el.removeEventListener('loadeddata', markPlaying)
     }
   }, [cancelVolumeFade, src, showSoundToggle, shouldLoad, tryPlayWithSound])
 
@@ -193,17 +221,34 @@ function HeroVideo({
 
   return (
     <>
+      {/* No z-index on media — HomePage gradients/copy must stay above the video. */}
       <div ref={containerRef} className={className}>
+        {poster ? (
+          <SafeImage
+            src={poster}
+            alt=""
+            // Mobile LCP: mid-size still is enough; full 1600 delayed the first paint.
+            maxWidth={1200}
+            fetchPriority="high"
+            loading="eager"
+            decoding="async"
+            className="absolute inset-0 h-full w-full object-cover object-center"
+          />
+        ) : null}
         <video
           ref={videoRef}
           key={src}
-          className="h-full w-full object-cover object-center"
+          className={[
+            'absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-500',
+            isPlaying ? 'opacity-100' : 'opacity-0',
+          ].join(' ')}
           src={shouldLoad ? src : undefined}
+          poster={poster || undefined}
           autoPlay={shouldLoad}
           muted
           loop
           playsInline
-          preload="metadata"
+          preload={shouldLoad ? 'metadata' : 'none'}
           aria-hidden
         />
       </div>
@@ -254,9 +299,12 @@ export function HeroMediaBackground({
 
   if (mode === 'video' && video) {
     const src = resolveSiteMediaUrl(video, '')
+    // Reuse hero.image as the instant still while the clip downloads.
+    const poster = image ? resolveSiteMediaUrl(image, '') : ''
     return (
       <HeroVideo
         src={src}
+        poster={poster || undefined}
         className={className}
         showSoundToggle={showSoundToggle}
       />

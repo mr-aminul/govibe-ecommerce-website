@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { BrandBootSplash } from '@/components/BrandBootSplash'
 import './globals.css'
 
 export const metadata: Metadata = {
@@ -28,7 +29,7 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="en" data-scroll-behavior="smooth">
+    <html lang="en" data-scroll-behavior="smooth" className="boot">
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link
@@ -41,7 +42,24 @@ export default function RootLayout({
           rel="stylesheet"
         />
       </head>
-      <body>{children}</body>
+      <body>
+        {/* Race bars start in CSS on first paint — no JS delay. */}
+        <div className="boot-racers" aria-hidden>
+          <span />
+          <span />
+          <span />
+          <span />
+          <span />
+          <span />
+          <span />
+          <span />
+          <span />
+          <span />
+        </div>
+        {/* Clears html.boot on every route (admin + store). */}
+        <BrandBootSplash />
+        {children}
+      </body>
     </html>
   )
 }

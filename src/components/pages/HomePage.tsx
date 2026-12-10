@@ -15,6 +15,7 @@ import type { CategoryView } from '@/lib/catalog/types'
 import type { ProductColorwayListing } from '@/lib/catalog/product-colorways'
 import { ProductCard } from '@/components/ProductCard'
 import { SafeImage } from '@/components/SafeImage'
+import { DeferWhenVisible } from '@/components/DeferWhenVisible'
 import { WhatsAppOrderVisual } from '@/components/WhatsAppOrderVisual'
 import { HeroMediaBackground } from '@/components/website/HeroMediaBackground'
 import { useSiteSettings } from '@/context/SiteSettingsContext'
@@ -42,12 +43,12 @@ export function HomePage({
   content,
   categories,
   featured,
-  foamPicks,
+  everydayPicks,
 }: {
   content: HomePageContent
   categories: CategoryView[]
   featured: ProductColorwayListing[]
-  foamPicks: ProductColorwayListing[]
+  everydayPicks: ProductColorwayListing[]
 }) {
   const { brand } = useSiteSettings()
   const { hero, sections } = content
@@ -68,12 +69,12 @@ export function HomePage({
               slides={hero.slides}
               slideIntervalMs={hero.slideIntervalMs}
             />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-navy-deep/78 via-navy-deep/42 to-navy-deep/12" />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-navy-deep/65 via-transparent to-navy-deep/15" />
-            <div className="grain pointer-events-none absolute inset-0 opacity-[0.12] mix-blend-overlay" />
+            <div className="pointer-events-none absolute inset-0 z-[1] bg-gradient-to-r from-navy-deep/78 via-navy-deep/42 to-navy-deep/12" />
+            <div className="pointer-events-none absolute inset-0 z-[1] bg-gradient-to-t from-navy-deep/65 via-transparent to-navy-deep/15" />
+            <div className="grain pointer-events-none absolute inset-0 z-[1] opacity-[0.12] mix-blend-overlay" />
           </div>
 
-          <div className="relative mx-auto flex min-h-[min(88svh,820px)] max-w-7xl flex-col justify-end px-4 pb-28 pt-28 md:justify-center md:px-6 md:pb-28 md:pt-20 lg:px-8">
+          <div className="relative z-[2] mx-auto flex min-h-[min(88svh,820px)] max-w-7xl flex-col justify-end px-4 pb-28 pt-28 md:justify-center md:px-6 md:pb-28 md:pt-20 lg:px-8">
             <motion.div
               initial={{ opacity: 0, y: 28 }}
               animate={{ opacity: 1, y: 0 }}
@@ -119,7 +120,7 @@ export function HomePage({
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.7, duration: 0.5 }}
-            className="absolute bottom-6 left-4 z-10 flex flex-row flex-wrap items-center gap-x-5 gap-y-2 sm:bottom-8 sm:left-6 md:gap-x-7 md:left-8 lg:left-10"
+            className="absolute bottom-6 left-4 z-[2] flex flex-row flex-wrap items-center gap-x-5 gap-y-2 sm:bottom-8 sm:left-6 md:gap-x-7 md:left-8 lg:left-10"
           >
             {hero.usps.map((label, i) => {
               const Icon = heroUspIcons[i % heroUspIcons.length]
@@ -140,153 +141,125 @@ export function HomePage({
       ) : null}
 
       {sections.categories ? (
-        <section className="mx-auto max-w-7xl px-4 py-14 md:px-6 md:py-16 lg:px-8 lg:py-20">
-          <div>
-            <h2 className="font-display text-3xl font-extrabold tracking-tight text-ink md:text-4xl">
-              {content.categories.title}
-            </h2>
-            <p className="mt-2 text-[14px] text-mute md:text-[15px]">
-              {content.categories.subtitle}
-            </p>
-          </div>
+        <DeferWhenVisible minHeight={320} rootMargin="200px">
+          <section className="mx-auto max-w-7xl px-4 py-14 md:px-6 md:py-16 lg:px-8 lg:py-20">
+            <div>
+              <h2 className="font-display text-3xl font-extrabold tracking-tight text-ink md:text-4xl">
+                {content.categories.title}
+              </h2>
+              <p className="mt-2 text-[14px] text-mute md:text-[15px]">
+                {content.categories.subtitle}
+              </p>
+            </div>
 
-          <div className="mt-9 grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4 lg:grid-cols-6">
-            {categories.map((cat, i) => (
-              <motion.div
-                key={cat.id}
-                initial={{ opacity: 0, y: 16 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ delay: i * 0.04, duration: 0.4 }}
-              >
-                <Link
-                  href={`/shop?category=${cat.slug}`}
-                  className="group flex h-full flex-col overflow-hidden rounded-[1.15rem] bg-white text-center shadow-card transition duration-300 hover:-translate-y-1 hover:shadow-lift"
-                >
-                  <span className="flex aspect-square w-full items-center justify-center overflow-hidden bg-mist/40">
-                    <SafeImage
-                      src={cat.image}
-                      alt=""
-                      maxWidth={384}
-                      className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
-                      loading="lazy"
-                    />
-                  </span>
-                  <div className="flex flex-col items-center px-3 pb-3.5 pt-1">
-                    <h3 className="text-[14px] font-semibold tracking-tight text-ink">
-                      {cat.name}
-                    </h3>
-                    <p className="text-[12px] font-medium text-mute">
-                      {cat.count} {cat.count === 1 ? 'item' : 'items'}
-                    </p>
-                    <span className="mt-2.5 flex h-8 w-8 items-center justify-center rounded-full bg-white/80 text-navy transition group-hover:bg-navy group-hover:text-white">
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </span>
-                  </div>
-                </Link>
-              </motion.div>
-            ))}
-          </div>
-
-          <div className="mt-8 flex justify-center">
-            <Link
-              href="/shop"
-              className="inline-flex items-center gap-1.5 rounded-full bg-navy px-5 py-2.5 text-[13px] font-semibold text-white transition hover:bg-navy-deep"
-            >
-              View all
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-        </section>
-      ) : null}
-
-      {sections.promoDual ? (
-        <section className="mx-auto max-w-7xl px-4 pb-4 md:px-6 lg:px-8">
-          <div className="grid gap-4 md:grid-cols-2 md:gap-5">
-            {([content.promoDual.left, content.promoDual.right] as const).map(
-              (promo, index) => (
-                <motion.article
-                  key={promo.title}
+            <div className="mt-9 grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4 lg:grid-cols-6">
+              {categories.map((cat, i) => (
+                <motion.div
+                  key={cat.id}
                   initial={{ opacity: 0, y: 16 }}
                   whileInView={{ opacity: 1, y: 0 }}
                   viewport={{ once: true }}
-                  transition={{ delay: index * 0.08 }}
-                  className="relative grid min-h-[200px] grid-cols-[1.15fr_0.85fr] items-stretch overflow-hidden rounded-[1.65rem] text-white md:min-h-[220px]"
-                  style={{ backgroundColor: promo.bgColor }}
+                  transition={{ delay: i * 0.04, duration: 0.4 }}
                 >
-                  <div className="z-10 flex flex-col justify-center px-5 py-5 md:px-7 md:py-6">
-                    <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/70">
-                      {promo.eyebrow}
-                    </p>
-                    <h2 className="mt-1.5 font-display text-[1.55rem] font-extrabold leading-tight tracking-tight md:text-[1.85rem]">
-                      {promo.title}
-                    </h2>
-                    <Link
-                      href={promo.cta.href}
-                      className="mt-4 inline-flex w-fit rounded-full bg-cream px-4 py-2 text-[13px] font-semibold text-navy-deep transition hover:bg-white"
-                    >
-                      {promo.cta.label}
-                    </Link>
-                  </div>
-                  <SafeImage
-                    src={resolveSiteMediaUrl(promo.image)}
-                    alt=""
-                    maxWidth={828}
-                    loading="lazy"
-                    className="h-full min-h-[180px] w-full object-cover object-center"
-                  />
-                </motion.article>
-              ),
-            )}
-          </div>
-        </section>
+                  <Link
+                    href={`/shop?category=${cat.slug}`}
+                    className="group flex h-full flex-col overflow-hidden rounded-[1.15rem] bg-white text-center shadow-card transition duration-300 hover:-translate-y-1 hover:shadow-lift"
+                  >
+                    <span className="flex aspect-square w-full items-center justify-center overflow-hidden bg-mist/40">
+                      <SafeImage
+                        src={cat.image}
+                        alt=""
+                        maxWidth={384}
+                        className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                        loading="lazy"
+                      />
+                    </span>
+                    <div className="flex flex-col items-center px-3 pb-3.5 pt-1">
+                      <h3 className="text-[14px] font-semibold tracking-tight text-ink">
+                        {cat.name}
+                      </h3>
+                      <p className="text-[12px] font-medium text-mute">
+                        {cat.count} {cat.count === 1 ? 'item' : 'items'}
+                      </p>
+                      <span className="mt-2.5 flex h-8 w-8 items-center justify-center rounded-full bg-white/80 text-navy transition group-hover:bg-navy group-hover:text-white">
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </span>
+                    </div>
+                  </Link>
+                </motion.div>
+              ))}
+            </div>
+
+            <div className="mt-8 flex justify-center">
+              <Link
+                href="/shop"
+                className="inline-flex items-center gap-1.5 rounded-full bg-navy px-5 py-2.5 text-[13px] font-semibold text-white transition hover:bg-navy-deep"
+              >
+                View all
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          </section>
+        </DeferWhenVisible>
+      ) : null}
+
+      {sections.promoDual ? (
+        <DeferWhenVisible minHeight={220}>
+          <section className="mx-auto max-w-7xl px-4 pb-4 md:px-6 lg:px-8">
+            <div className="grid gap-4 md:grid-cols-2 md:gap-5">
+              {([content.promoDual.left, content.promoDual.right] as const).map(
+                (promo, index) => (
+                  <motion.article
+                    key={promo.title}
+                    initial={{ opacity: 0, y: 16 }}
+                    whileInView={{ opacity: 1, y: 0 }}
+                    viewport={{ once: true }}
+                    transition={{ delay: index * 0.08 }}
+                    className="relative grid min-h-[200px] grid-cols-[1.15fr_0.85fr] items-stretch overflow-hidden rounded-[1.65rem] text-white md:min-h-[220px]"
+                    style={{ backgroundColor: promo.bgColor }}
+                  >
+                    <div className="z-10 flex flex-col justify-center px-5 py-5 md:px-7 md:py-6">
+                      <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/70">
+                        {promo.eyebrow}
+                      </p>
+                      <h2 className="mt-1.5 font-display text-[1.55rem] font-extrabold leading-tight tracking-tight md:text-[1.85rem]">
+                        {promo.title}
+                      </h2>
+                      <Link
+                        href={promo.cta.href}
+                        className="mt-4 inline-flex w-fit rounded-full bg-cream px-4 py-2 text-[13px] font-semibold text-navy-deep transition hover:bg-white"
+                      >
+                        {promo.cta.label}
+                      </Link>
+                    </div>
+                    <SafeImage
+                      src={resolveSiteMediaUrl(promo.image)}
+                      alt=""
+                      maxWidth={828}
+                      loading="lazy"
+                      className="h-full min-h-[180px] w-full object-cover object-center"
+                    />
+                  </motion.article>
+                ),
+              )}
+            </div>
+          </section>
+        </DeferWhenVisible>
       ) : null}
 
       {sections.mostPopular ? (
-        <section className="mx-auto max-w-7xl px-4 py-14 md:px-6 md:py-16 lg:px-8">
-          <div>
-            <h2 className="font-display text-3xl font-extrabold tracking-tight text-ink md:text-4xl">
-              {content.mostPopular.title}
-            </h2>
-            <p className="mt-2 text-[14px] text-mute md:text-[15px]">
-              {content.mostPopular.subtitle}
-            </p>
-          </div>
-          <div className="mt-9 grid grid-cols-2 gap-3 sm:grid-cols-2 md:gap-5 lg:grid-cols-4">
-            {featured.map((listing, i) => (
-              <ProductCard
-                key={listing.listingKey}
-                product={listing.product}
-                colorwayKey={listing.colorwayKey}
-                index={i}
-              />
-            ))}
-          </div>
-          <div className="mt-8 flex justify-center">
-            <Link
-              href="/shop"
-              className="inline-flex items-center gap-1.5 rounded-full bg-navy px-5 py-2.5 text-[13px] font-semibold text-white transition hover:bg-navy-deep"
-            >
-              View all
-              <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-        </section>
-      ) : null}
-
-      {sections.foamCrocs ? (
-        <section className="bg-sand/80 py-14 md:py-16">
-          <div className="mx-auto max-w-7xl px-4 md:px-6 lg:px-8">
+        <DeferWhenVisible minHeight={420}>
+          <section className="mx-auto max-w-7xl px-4 py-14 md:px-6 md:py-16 lg:px-8">
             <div>
               <h2 className="font-display text-3xl font-extrabold tracking-tight text-ink md:text-4xl">
-                {content.foamCrocs.title}
+                {content.mostPopular.title}
               </h2>
               <p className="mt-2 text-[14px] text-mute md:text-[15px]">
-                {content.foamCrocs.subtitle}
+                {content.mostPopular.subtitle}
               </p>
             </div>
-            <div className="mt-9 grid grid-cols-2 gap-3 md:gap-5 lg:grid-cols-4">
-              {foamPicks.map((listing, i) => (
+            <div className="mt-9 grid grid-cols-2 gap-3 sm:grid-cols-2 md:gap-5 lg:grid-cols-4">
+              {featured.map((listing, i) => (
                 <ProductCard
                   key={listing.listingKey}
                   product={listing.product}
@@ -297,18 +270,55 @@ export function HomePage({
             </div>
             <div className="mt-8 flex justify-center">
               <Link
-                href="/shop?category=slings"
+                href="/shop"
                 className="inline-flex items-center gap-1.5 rounded-full bg-navy px-5 py-2.5 text-[13px] font-semibold text-white transition hover:bg-navy-deep"
               >
-                See all
+                View all
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>
-          </div>
-        </section>
+          </section>
+        </DeferWhenVisible>
+      ) : null}
+
+      {sections.everydayCarry ? (
+        <DeferWhenVisible minHeight={420}>
+          <section className="bg-sand/80 py-14 md:py-16">
+            <div className="mx-auto max-w-7xl px-4 md:px-6 lg:px-8">
+              <div>
+                <h2 className="font-display text-3xl font-extrabold tracking-tight text-ink md:text-4xl">
+                  {content.everydayCarry.title}
+                </h2>
+                <p className="mt-2 text-[14px] text-mute md:text-[15px]">
+                  {content.everydayCarry.subtitle}
+                </p>
+              </div>
+              <div className="mt-9 grid grid-cols-2 gap-3 md:gap-5 lg:grid-cols-4">
+                {everydayPicks.map((listing, i) => (
+                  <ProductCard
+                    key={listing.listingKey}
+                    product={listing.product}
+                    colorwayKey={listing.colorwayKey}
+                    index={i}
+                  />
+                ))}
+              </div>
+              <div className="mt-8 flex justify-center">
+                <Link
+                  href="/shop?category=slings"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-navy px-5 py-2.5 text-[13px] font-semibold text-white transition hover:bg-navy-deep"
+                >
+                  See all
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            </div>
+          </section>
+        </DeferWhenVisible>
       ) : null}
 
       {sections.saleBanner ? (
+        <DeferWhenVisible minHeight={280}>
         <section className="mx-auto max-w-7xl px-4 py-10 md:px-6 md:py-12 lg:px-8">
           <motion.div
             initial={{ opacity: 0, scale: 0.98 }}
@@ -355,6 +365,7 @@ export function HomePage({
             </p>
           </motion.div>
         </section>
+        </DeferWhenVisible>
       ) : null}
 
       {sections.whatsapp ? (

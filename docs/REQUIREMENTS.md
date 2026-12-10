@@ -103,7 +103,7 @@ All mutating APIs enforce role server-side (RLS + service checks). UI hiding is 
 ### 4.9 Motion / UX
 - Page transitions and meaningful component motion (cart, PDP gallery, list→detail).
 - Respect `prefers-reduced-motion`.
-- Preserve current brand direction (navy/spark tokens); no redesign for its own sake.
+- Preserve current GoVibe brand direction (mono black/white); no redesign for its own sake.
 
 ### 4.10 Integrations (scope)
 - **GTM:** Admin sets container ID; dataLayer events for view_item, add_to_cart, begin_checkout, purchase.

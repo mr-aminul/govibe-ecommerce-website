@@ -58,7 +58,7 @@ export type HomeSectionKey =
   | 'categories'
   | 'promoDual'
   | 'mostPopular'
-  | 'foamCrocs'
+  | 'everydayCarry'
   | 'saleBanner'
   | 'whatsapp'
   | 'brandStrip'
@@ -77,7 +77,7 @@ export type HomePageContent = {
     /** Explicit picks for the grid; empty = legacy featured/fallback. */
     productIds: string[]
   }
-  foamCrocs: {
+  everydayCarry: {
     title: string
     subtitle: string
     /** Explicit picks for the grid; empty = legacy category fallback. */
@@ -130,16 +130,19 @@ export type AboutPageContent = {
 /**
  * Full-screen marketing interstitial (image popup) shown after a short delay
  * on any storefront landing. Controlled from Website → Marketing popup.
+ * Multiple popups can be enabled; visitors see them one after another.
  */
 export type MarketingPopupFrequency = 'once' | 'session' | 'always'
 
 export type MarketingPopupContent = {
+  /** Stable id for list editing (not the dismiss key). */
+  id: string
   enabled: boolean
   image: string
   alt: string
   /** Optional click-through path or URL. Empty = image is not a link. */
   href: string
-  /** Seconds to wait after landing before showing the popup. */
+  /** Seconds to wait before showing this popup (first, or after the previous closes). */
   delaySeconds: number
   /** ISO datetime (local from admin) or empty — live only after this. */
   startsAt: string
@@ -218,7 +221,10 @@ export type SiteContent = {
     authenticLabel: string
     authenticText: string
   }
-  marketingPopup: MarketingPopupContent
+  /** Global size chart image path (site-media). Products may override. */
+  sizeChartImage: string
+  /** Ordered list; enabled + live popups show one after another for visitors. */
+  marketingPopups: MarketingPopupContent[]
 }
 
 export type SitePageContentMap = {

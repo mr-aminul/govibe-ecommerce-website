@@ -8,7 +8,10 @@ import {
 } from '@/lib/catalog/queries'
 import { getSiteContent } from '@/lib/website/queries'
 
-type Props = { params: Promise<{ slug: string }> }
+type Props = {
+  params: Promise<{ slug: string }>
+  searchParams: Promise<{ color?: string }>
+}
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params
@@ -46,8 +49,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   }
 }
 
-export default async function ProductRoute({ params }: Props) {
+export default async function ProductRoute({ params, searchParams }: Props) {
   const { slug } = await params
+  const { color: initialColor } = await searchParams
   const [product, site] = await Promise.all([
     getStoreProductBySlug(slug),
     getSiteContent(),
@@ -77,9 +81,10 @@ export default async function ProductRoute({ params }: Props) {
       '@type': 'Offer',
       priceCurrency: 'BDT',
       price: product.price,
-      availability:
-        product.variants.some((v) => v.stock > 0)
-          ? 'https://schema.org/InStock'
+      availability: product.variants.some((v) => v.stock > 0)
+        ? 'https://schema.org/InStock'
+        : product.preorderEnabled !== false
+          ? 'https://schema.org/PreOrder'
           : 'https://schema.org/OutOfStock',
       url: `/product/${product.slug}`,
     },
@@ -94,6 +99,7 @@ export default async function ProductRoute({ params }: Props) {
       <ProductPage
         product={product}
         related={related}
+        initialColor={initialColor}
         relatedAuto={relatedSettings.auto}
       />
     </>

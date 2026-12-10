@@ -1,25 +1,35 @@
 import { HomePage } from '@/components/pages/HomePage'
+import { toStoreListingProducts } from '@/lib/catalog/listing-product'
 import {
   listStoreCategories,
-  listStoreProducts,
+  listStoreProductsByIds,
 } from '@/lib/catalog/queries'
 import { pickHomeSectionProducts } from '@/lib/website/home-products'
 import { getHomePageContent } from '@/lib/website/queries'
 
 export default async function Home() {
-  const [categories, products, content] = await Promise.all([
+  const [categories, content] = await Promise.all([
     listStoreCategories(),
-    listStoreProducts(),
     getHomePageContent(),
   ])
+
+  const homeProductIds = [
+    ...new Set([
+      ...content.mostPopular.productIds,
+      ...content.everydayCarry.productIds,
+    ]),
+  ]
+  const products = toStoreListingProducts(
+    await listStoreProductsByIds(homeProductIds),
+  )
 
   const featured = pickHomeSectionProducts(
     products,
     content.mostPopular.productIds,
   )
-  const foamPicks = pickHomeSectionProducts(
+  const everydayPicks = pickHomeSectionProducts(
     products,
-    content.foamCrocs.productIds,
+    content.everydayCarry.productIds,
   )
 
   return (
@@ -27,7 +37,7 @@ export default async function Home() {
       content={content}
       categories={categories}
       featured={featured}
-      foamPicks={foamPicks}
+      everydayPicks={everydayPicks}
     />
   )
 }

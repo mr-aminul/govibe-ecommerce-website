@@ -17,6 +17,11 @@ import {
   PATHAO_ADDRESS_MAX_LENGTH,
 } from '@/lib/orders/cod-total'
 import {
+  PREORDER_ADVANCE_BDT,
+  splitPreorderPayment,
+} from '@/lib/orders/preorder'
+import {
+  trackAddPaymentInfo,
   trackBeginCheckout,
   trackPurchase,
 } from '@/lib/analytics/events'
@@ -173,6 +178,38 @@ export function CheckoutPage() {
     () => items.reduce((sum, i) => sum + i.quantity, 0),
     [items],
   )
+  const hasPreorderItems = useMemo(
+    () =>
+      items.some((item) => {
+        if (item.isPreorder) return true
+        const variant = item.product.variants.find(
+          (v) => v.id === item.variantId,
+        )
+        return Boolean(
+          variant &&
+            variant.stock < item.quantity &&
+            item.product.preorderEnabled !== false,
+        )
+      }),
+    [items],
+  )
+  const hasRegularItems = useMemo(
+    () =>
+      items.some((item) => {
+        if (item.isPreorder) return false
+        const variant = item.product.variants.find(
+          (v) => v.id === item.variantId,
+        )
+        if (!variant) return true
+        return !(
+          variant.stock < item.quantity &&
+          item.product.preorderEnabled !== false
+        )
+      }),
+    [items],
+  )
+  const isMixedCart = hasPreorderItems && hasRegularItems
+  const isPreorderCheckout = hasPreorderItems && !hasRegularItems
   const cartWeightKg = useMemo(
     () =>
       Math.max(
@@ -192,6 +229,9 @@ export function CheckoutPage() {
   const [orderPlaced, setOrderPlaced] = useState(false)
   const [orderId, setOrderId] = useState<string | null>(null)
   const [placedTotal, setPlacedTotal] = useState<number | null>(null)
+  const [placedAmountPaid, setPlacedAmountPaid] = useState<number | null>(null)
+  const [placedAmountDue, setPlacedAmountDue] = useState<number | null>(null)
+  const [placedIsPreorder, setPlacedIsPreorder] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<CheckoutErrorState | null>(null)
   const [paymentMethod, setPaymentMethod] =
@@ -213,8 +253,9 @@ export function CheckoutPage() {
   const [cities, setCities] = useState<PathaoCity[]>([])
   const [zones, setZones] = useState<PathaoZone[]>([])
   const [areas, setAreas] = useState<PathaoArea[]>([])
-  const [citiesLoading, setCitiesLoading] = useState(true)
+  const [citiesLoading, setCitiesLoading] = useState(false)
   const [citiesError, setCitiesError] = useState<string | null>(null)
+  const citiesFetchStarted = useRef(false)
   const [zonesLoading, setZonesLoading] = useState(false)
   const [areasLoading, setAreasLoading] = useState(false)
   const [shippingPrice, setShippingPrice] = useState<number | null>(null)
@@ -251,6 +292,10 @@ export function CheckoutPage() {
     paymentMethod === 'cod' ? quoteCodShipping : quotePrepaidShipping
   const quoteTotal =
     paymentMethod === 'cod' ? quoteCodTotal : quotePrepaidTotal
+  const preorderSplit =
+    isPreorderCheckout && quoteTotal != null
+      ? splitPreorderPayment(quoteTotal)
+      : null
 
   useEffect(() => {
     const pay = searchParams.get('pay')
@@ -266,10 +311,20 @@ export function CheckoutPage() {
           const pending = JSON.parse(raw) as {
             orderId?: string
             total?: number
+            amountPaid?: number
+            amountDue?: number
+            isPreorder?: boolean
           }
           if (pending.orderId === oid && typeof pending.total === 'number') {
             purchaseValue = pending.total
             setPlacedTotal(pending.total)
+            if (typeof pending.amountPaid === 'number') {
+              setPlacedAmountPaid(pending.amountPaid)
+            }
+            if (typeof pending.amountDue === 'number') {
+              setPlacedAmountDue(pending.amountDue)
+            }
+            setPlacedIsPreorder(Boolean(pending.isPreorder))
           }
           window.sessionStorage.removeItem('govibe-purchase')
         }
@@ -285,16 +340,16 @@ export function CheckoutPage() {
       finishCheckout()
       return
     }
-    if (pay === 'failed') {
-      const message = msg || 'Payment did not finish. You can try again.'
-      setError({
-        title: 'Payment not completed',
-        message,
-      })
-      showToast({
-        title: 'Payment not completed',
-        message,
-      })
+    if (pay === 'cancelled' || pay === 'failed') {
+      const isCancelled = pay === 'cancelled'
+      const title = isCancelled ? 'Payment Cancelled' : 'Payment Failed'
+      const message =
+        msg ||
+        (isCancelled
+          ? 'Payment Cancelled'
+          : 'Payment Failed. You can try again.')
+      setError({ title, message })
+      showToast({ title, message })
     }
   }, [searchParams, finishCheckout])
 
@@ -369,10 +424,13 @@ export function CheckoutPage() {
     }
   }, [hydrated, items.length, orderPlaced, router])
 
-  useEffect(() => {
+  const ensureCitiesLoaded = useCallback(() => {
+    if (citiesFetchStarted.current) return
+    citiesFetchStarted.current = true
+    setCitiesLoading(true)
+    setCitiesError(null)
     const controller = new AbortController()
     const timeout = window.setTimeout(() => controller.abort(), 15_000)
-    setCitiesError(null)
     fetch('/api/pathao/cities', {
       cache: 'no-store',
       signal: controller.signal,
@@ -388,12 +446,14 @@ export function CheckoutPage() {
           return
         }
         setCities([])
+        citiesFetchStarted.current = false
         setCitiesError(
           j.error?.trim() ||
             'Delivery cities could not be loaded. Pathao is not configured yet.',
         )
       })
       .catch(() => {
+        citiesFetchStarted.current = false
         if (controller.signal.aborted) {
           setCitiesError(
             'Delivery cities timed out. Check Pathao in Admin → Integrations.',
@@ -408,11 +468,37 @@ export function CheckoutPage() {
         window.clearTimeout(timeout)
         setCitiesLoading(false)
       })
-    return () => {
-      window.clearTimeout(timeout)
-      controller.abort()
-    }
   }, [])
+
+  // Let checkout paint first; warm cities on idle (or sooner if a draft needs them).
+  useEffect(() => {
+    let draftCity = false
+    try {
+      draftCity = Boolean(readCheckoutDraft()?.formData.cityId)
+    } catch {
+      draftCity = false
+    }
+    if (draftCity) {
+      ensureCitiesLoaded()
+      return
+    }
+    const timeoutId = window.setTimeout(ensureCitiesLoaded, 1800)
+    let idleId: number | undefined
+    if (typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(() => ensureCitiesLoaded(), {
+        timeout: 2500,
+      })
+    }
+    return () => {
+      window.clearTimeout(timeoutId)
+      if (
+        idleId != null &&
+        typeof window.cancelIdleCallback === 'function'
+      ) {
+        window.cancelIdleCallback(idleId)
+      }
+    }
+  }, [ensureCitiesLoaded])
 
   const loadZones = useCallback(
     (cityId: string, options?: { resetSelection?: boolean }) => {
@@ -509,13 +595,23 @@ export function CheckoutPage() {
 
   useEffect(() => {
     if (!gatewaysChecked) return
+    if (isPreorderCheckout) {
+      if (bkashAvailable) setPaymentMethod('bkash')
+      return
+    }
     if (paymentMethod === 'bkash' && !bkashAvailable) {
       setPaymentMethod('cod')
     }
     if (paymentMethod === 'nagad' && !nagadAvailable) {
       setPaymentMethod('cod')
     }
-  }, [gatewaysChecked, bkashAvailable, nagadAvailable, paymentMethod])
+  }, [
+    gatewaysChecked,
+    bkashAvailable,
+    nagadAvailable,
+    paymentMethod,
+    isPreorderCheckout,
+  ])
 
   const loadShippingPrice = useCallback(
     (
@@ -753,6 +849,24 @@ export function CheckoutPage() {
       return
     }
 
+    if (isMixedCart) {
+      setError({
+        title: 'Separate your checkout',
+        message:
+          'Pre-order items must be checked out separately from in-stock items.',
+      })
+      return
+    }
+
+    if (isPreorderCheckout && !bkashAvailable) {
+      setError({
+        title: 'bKash required',
+        message:
+          'Pre-orders need bKash for the ৳500 advance. Please try again later.',
+      })
+      return
+    }
+
     setLoading(true)
     try {
       const res = await fetch('/api/orders', {
@@ -789,6 +903,9 @@ export function CheckoutPage() {
         error?: string
         orderId?: string
         total?: number
+        amountPaid?: number
+        amountDue?: number
+        isPreorder?: boolean
         paymentMethod?: string
         bkashURL?: string
         nagadURL?: string
@@ -819,6 +936,15 @@ export function CheckoutPage() {
               JSON.stringify({
                 orderId: data.orderId,
                 total: typeof data.total === 'number' ? data.total : cartTotal,
+                amountPaid:
+                  typeof data.amountPaid === 'number'
+                    ? data.amountPaid
+                    : undefined,
+                amountDue:
+                  typeof data.amountDue === 'number'
+                    ? data.amountDue
+                    : undefined,
+                isPreorder: Boolean(data.isPreorder),
               }),
             )
           } catch {
@@ -848,6 +974,13 @@ export function CheckoutPage() {
 
       setOrderId(data.orderId ?? null)
       setPlacedTotal(typeof data.total === 'number' ? data.total : null)
+      setPlacedAmountPaid(
+        typeof data.amountPaid === 'number' ? data.amountPaid : null,
+      )
+      setPlacedAmountDue(
+        typeof data.amountDue === 'number' ? data.amountDue : null,
+      )
+      setPlacedIsPreorder(Boolean(data.isPreorder))
       setOrderPlaced(true)
       if (data.orderId) {
         trackPurchase({
@@ -959,7 +1092,32 @@ export function CheckoutPage() {
                 {copied ? 'Copied' : 'Copy'}
               </button>
             </div>
-            {placedTotal != null ? (
+            {placedIsPreorder &&
+            placedAmountPaid != null &&
+            placedAmountDue != null ? (
+              <div className="mt-4 space-y-2 border-t border-cloud pt-4 text-[13px]">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-mute">Advance paid</span>
+                  <span className="font-semibold tabular-nums text-ink">
+                    {formatPrice(placedAmountPaid)}
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-mute">Due later</span>
+                  <span className="font-semibold tabular-nums text-ink">
+                    {formatPrice(placedAmountDue)}
+                  </span>
+                </div>
+                {placedTotal != null ? (
+                  <div className="flex items-baseline justify-between gap-3 border-t border-cloud pt-2">
+                    <span className="text-mute">Order total</span>
+                    <span className="font-display text-[22px] tabular-nums tracking-tight text-navy-deep">
+                      {formatPrice(placedTotal)}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+            ) : placedTotal != null ? (
               <div className="mt-4 flex items-baseline justify-between border-t border-cloud pt-4">
                 <span className="text-[13px] text-mute">
                   {paidOnline ? 'Amount paid' : 'Amount to pay'}
@@ -995,18 +1153,24 @@ export function CheckoutPage() {
   }
 
   const canSubmit =
-    !loading && !shippingPriceLoading && shippingPrice != null
+    !loading &&
+    !shippingPriceLoading &&
+    shippingPrice != null &&
+    !isMixedCart &&
+    !(isPreorderCheckout && !bkashAvailable)
   const submitLabel = loading
     ? paymentMethod === 'bkash'
       ? 'Redirecting to bKash…'
       : paymentMethod === 'nagad'
         ? 'Redirecting to Nagad…'
         : 'Placing order…'
-    : paymentMethod === 'bkash'
-      ? 'Pay with bKash'
-      : paymentMethod === 'nagad'
-        ? 'Pay with Nagad'
-        : 'Place COD order'
+    : isPreorderCheckout
+      ? `Pay ${formatPrice(PREORDER_ADVANCE_BDT)} advance`
+      : paymentMethod === 'bkash'
+        ? 'Pay with bKash'
+        : paymentMethod === 'nagad'
+          ? 'Pay with Nagad'
+          : 'Place COD order'
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 pb-28 md:px-6 md:py-14 lg:px-8 lg:pb-14">
@@ -1016,7 +1180,16 @@ export function CheckoutPage() {
             Checkout
           </h1>
           <p className="mt-2 text-[15px] text-mute">
-            Delivery via Pathao · Pay on delivery, bKash, or Nagad
+            {gatewaysChecked
+              ? [
+                  'Delivery via Pathao',
+                  'Cash on delivery',
+                  bkashAvailable ? 'bKash' : null,
+                  nagadAvailable ? 'Nagad' : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : 'Delivery via Pathao'}
           </p>
         </div>
         <Link
@@ -1163,20 +1336,23 @@ export function CheckoutPage() {
                     fieldRefs.current.cityId = el
                   }}
                   value={formData.cityId}
-                  disabled={citiesLoading || Boolean(citiesError)}
                   invalid={error?.field === 'cityId'}
                   placeholder={
-                    citiesLoading
+                    citiesLoading && cities.length === 0
                       ? 'Loading…'
-                      : citiesError
+                      : citiesError && cities.length === 0
                         ? 'Unavailable'
                         : 'Select city'
                   }
                   searchPlaceholder="Search city…"
+                  emptyMessage={
+                    citiesLoading ? 'Loading cities…' : 'No matches'
+                  }
                   options={cities.map((c) => ({
                     value: String(c.city_id),
                     label: c.city_name,
                   }))}
+                  onOpen={ensureCitiesLoaded}
                   onChange={(next) => {
                     clearFieldError('cityId')
                     const city = cities.find((c) => String(c.city_id) === next)
@@ -1308,89 +1484,134 @@ export function CheckoutPage() {
 
           <section className="rounded-2xl border border-cloud bg-white p-5 sm:p-6">
             <SectionHeading step={3} title="Payment" />
-            <p className="mt-2 text-[13px] text-mute">
-              {gatewaysChecked
-                ? [
-                    'Cash on delivery',
-                    bkashAvailable ? 'bKash' : null,
-                    nagadAvailable ? 'Nagad' : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')
-                : 'Checking available payment methods…'}
-            </p>
-            <div className="mt-5 grid gap-3 sm:grid-cols-3">
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('cod')}
-                aria-pressed={paymentMethod === 'cod'}
-                className={[
-                  'rounded-xl border px-4 py-3.5 text-left transition',
-                  paymentMethod === 'cod'
-                    ? 'border-navy bg-navy text-white'
-                    : 'border-cloud bg-ink/[0.03] text-ink hover:bg-ink/[0.06]',
-                ].join(' ')}
-              >
-                <span className="block text-[14px] font-semibold">
-                  Cash on delivery
-                </span>
-                <span
+            {isMixedCart ? (
+              <p className="mt-2 rounded-xl bg-spark/10 px-3.5 py-3 text-[13px] text-ink">
+                Pre-order items must be checked out separately from in-stock
+                items. Remove one type from your bag to continue.
+              </p>
+            ) : isPreorderCheckout ? (
+              <p className="mt-2 text-[13px] text-mute">
+                Pre-order: pay{' '}
+                <span className="font-semibold text-ink">
+                  {formatPrice(PREORDER_ADVANCE_BDT)}
+                </span>{' '}
+                advance with bKash now. The rest (including delivery) is due
+                later.
+              </p>
+            ) : (
+              <p className="mt-2 text-[13px] text-mute">
+                {gatewaysChecked
+                  ? [
+                      'Cash on delivery',
+                      bkashAvailable ? 'bKash' : null,
+                      nagadAvailable ? 'Nagad' : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                  : 'Checking available payment methods…'}
+              </p>
+            )}
+            <div
+              className={[
+                'mt-5 grid gap-3',
+                !isPreorderCheckout && (bkashAvailable || nagadAvailable)
+                  ? 'sm:grid-cols-2'
+                  : '',
+                !isPreorderCheckout && bkashAvailable && nagadAvailable
+                  ? 'lg:grid-cols-3'
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+            >
+              {!isPreorderCheckout ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (paymentMethod !== 'cod') {
+                      trackAddPaymentInfo({ value: cartTotal })
+                    }
+                    setPaymentMethod('cod')
+                  }}
+                  aria-pressed={paymentMethod === 'cod'}
                   className={[
-                    'mt-1 block text-[12px] font-normal',
-                    paymentMethod === 'cod' ? 'text-white/75' : 'text-mute',
+                    'rounded-xl border px-4 py-3.5 text-left transition',
+                    paymentMethod === 'cod'
+                      ? 'border-navy bg-navy text-white'
+                      : 'border-cloud bg-ink/[0.03] text-ink hover:bg-ink/[0.06]',
                   ].join(' ')}
                 >
-                  Pay when your order arrives
-                </span>
-              </button>
-              <button
-                type="button"
-                disabled={!bkashAvailable}
-                onClick={() => setPaymentMethod('bkash')}
-                aria-pressed={paymentMethod === 'bkash'}
-                className={[
-                  'rounded-xl border px-4 py-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-45',
-                  paymentMethod === 'bkash'
-                    ? 'border-navy bg-navy text-white'
-                    : 'border-cloud bg-ink/[0.03] text-ink hover:bg-ink/[0.06]',
-                ].join(' ')}
-              >
-                <span className="block text-[14px] font-semibold">bKash</span>
-                <span
+                  <span className="block text-[14px] font-semibold">
+                    Cash on delivery
+                  </span>
+                  <span
+                    className={[
+                      'mt-1 block text-[12px] font-normal',
+                      paymentMethod === 'cod' ? 'text-white/75' : 'text-mute',
+                    ].join(' ')}
+                  >
+                    Pay when your order arrives
+                  </span>
+                </button>
+              ) : null}
+              {bkashAvailable ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (paymentMethod !== 'bkash') {
+                      trackAddPaymentInfo({ value: cartTotal })
+                    }
+                    setPaymentMethod('bkash')
+                  }}
+                  aria-pressed={paymentMethod === 'bkash'}
                   className={[
-                    'mt-1 block text-[12px] font-normal',
-                    paymentMethod === 'bkash' ? 'text-white/75' : 'text-mute',
+                    'rounded-xl border px-4 py-3.5 text-left transition',
+                    paymentMethod === 'bkash'
+                      ? 'border-navy bg-navy text-white'
+                      : 'border-cloud bg-ink/[0.03] text-ink hover:bg-ink/[0.06]',
                   ].join(' ')}
                 >
-                  {!bkashAvailable
-                    ? 'Not configured yet'
-                    : 'Pay now, then we ship'}
-                </span>
-              </button>
-              <button
-                type="button"
-                disabled={!nagadAvailable}
-                onClick={() => setPaymentMethod('nagad')}
-                aria-pressed={paymentMethod === 'nagad'}
-                className={[
-                  'rounded-xl border px-4 py-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-45',
-                  paymentMethod === 'nagad'
-                    ? 'border-navy bg-navy text-white'
-                    : 'border-cloud bg-ink/[0.03] text-ink hover:bg-ink/[0.06]',
-                ].join(' ')}
-              >
-                <span className="block text-[14px] font-semibold">Nagad</span>
-                <span
+                  <span className="block text-[14px] font-semibold">bKash</span>
+                  <span
+                    className={[
+                      'mt-1 block text-[12px] font-normal',
+                      paymentMethod === 'bkash' ? 'text-white/75' : 'text-mute',
+                    ].join(' ')}
+                  >
+                    {isPreorderCheckout
+                      ? `Pay ${formatPrice(PREORDER_ADVANCE_BDT)} advance`
+                      : 'Pay now, then we ship'}
+                  </span>
+                </button>
+              ) : null}
+              {nagadAvailable && !isPreorderCheckout ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (paymentMethod !== 'nagad') {
+                      trackAddPaymentInfo({ value: cartTotal })
+                    }
+                    setPaymentMethod('nagad')
+                  }}
+                  aria-pressed={paymentMethod === 'nagad'}
                   className={[
-                    'mt-1 block text-[12px] font-normal',
-                    paymentMethod === 'nagad' ? 'text-white/75' : 'text-mute',
+                    'rounded-xl border px-4 py-3.5 text-left transition',
+                    paymentMethod === 'nagad'
+                      ? 'border-navy bg-navy text-white'
+                      : 'border-cloud bg-ink/[0.03] text-ink hover:bg-ink/[0.06]',
                   ].join(' ')}
                 >
-                  {!nagadAvailable
-                    ? 'Not configured yet'
-                    : 'Pay now, then we ship'}
-                </span>
-              </button>
+                  <span className="block text-[14px] font-semibold">Nagad</span>
+                  <span
+                    className={[
+                      'mt-1 block text-[12px] font-normal',
+                      paymentMethod === 'nagad' ? 'text-white/75' : 'text-mute',
+                    ].join(' ')}
+                  >
+                    Pay now, then we ship
+                  </span>
+                </button>
+              ) : null}
             </div>
           </section>
 
@@ -1465,7 +1686,13 @@ export function CheckoutPage() {
                         item.quantity > 1
                           ? `${item.quantity} × ${formatPrice(item.product.price)}`
                           : null
-                      return [label, qty].filter(Boolean).join(' · ')
+                      return [
+                        item.isPreorder ? 'Pre-order' : null,
+                        label,
+                        qty,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
                     })()}
                   </p>
                 </div>
@@ -1630,23 +1857,53 @@ export function CheckoutPage() {
             {shippingPriceError ? (
               <p className="text-[12px] text-spark">{shippingPriceError}</p>
             ) : null}
-            <div className="flex items-end justify-between border-t border-cloud pt-3">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-mute">
-                  {paymentMethod === 'cod' ? 'Total (COD)' : 'Total'}
-                </p>
-                <p className="mt-0.5 text-[12px] text-mute">
-                  {paymentMethod === 'bkash'
-                    ? 'Paid via bKash'
-                    : paymentMethod === 'nagad'
-                      ? 'Paid via Nagad'
-                      : 'Pay when you receive'}
-                </p>
+            {preorderSplit ? (
+              <div className="space-y-2 border-t border-cloud pt-3 text-[14px]">
+                <div className="flex justify-between text-mute">
+                  <span>Order total</span>
+                  <span className="font-medium tabular-nums text-ink">
+                    {formatPrice(quoteTotal!)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-mute">
+                  <span>Pay now (advance)</span>
+                  <span className="font-medium tabular-nums text-ink">
+                    {formatPrice(preorderSplit.amountPaid)}
+                  </span>
+                </div>
+                <div className="flex items-end justify-between pt-1">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-mute">
+                      Due later
+                    </p>
+                    <p className="mt-0.5 text-[12px] text-mute">
+                      Includes delivery — pay when ready
+                    </p>
+                  </div>
+                  <span className="font-display text-[26px] tabular-nums tracking-tight text-navy-deep">
+                    {formatPrice(preorderSplit.amountDue)}
+                  </span>
+                </div>
               </div>
-              <span className="font-display text-[26px] tabular-nums tracking-tight text-navy-deep">
-                {quoteTotal != null ? formatPrice(quoteTotal) : '—'}
-              </span>
-            </div>
+            ) : (
+              <div className="flex items-end justify-between border-t border-cloud pt-3">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-mute">
+                    {paymentMethod === 'cod' ? 'Total (COD)' : 'Total'}
+                  </p>
+                  <p className="mt-0.5 text-[12px] text-mute">
+                    {paymentMethod === 'bkash'
+                      ? 'Paid via bKash'
+                      : paymentMethod === 'nagad'
+                        ? 'Paid via Nagad'
+                        : 'Pay when you receive'}
+                  </p>
+                </div>
+                <span className="font-display text-[26px] tabular-nums tracking-tight text-navy-deep">
+                  {quoteTotal != null ? formatPrice(quoteTotal) : '—'}
+                </span>
+              </div>
+            )}
           </div>
 
           <button
@@ -1679,10 +1936,18 @@ export function CheckoutPage() {
               <div className="mx-auto flex max-w-7xl items-center gap-3">
                 <div className="min-w-0 flex-1">
                   <p className="text-[11px] font-semibold uppercase tracking-wider text-mute">
-                    {paymentMethod === 'cod' ? 'Total (COD)' : 'Total'}
+                    {preorderSplit
+                      ? 'Pay now'
+                      : paymentMethod === 'cod'
+                        ? 'Total (COD)'
+                        : 'Total'}
                   </p>
                   <p className="truncate font-display text-[20px] tabular-nums tracking-tight text-navy-deep">
-                    {quoteTotal != null ? formatPrice(quoteTotal) : '—'}
+                    {preorderSplit
+                      ? formatPrice(preorderSplit.amountPaid)
+                      : quoteTotal != null
+                        ? formatPrice(quoteTotal)
+                        : '—'}
                   </p>
                 </div>
                 <button

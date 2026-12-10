@@ -1,0 +1,39 @@
+# GoVibe storefront (Next.js on 127.0.0.1:3003)
+# Installed by scripts/deploy-vps.sh → /etc/caddy/conf.d/govibe-web.caddy
+#
+# /api/media/{bucket}/… is served by MinIO directly (not Next.js) so ad traffic
+# and hero video Range requests cannot exhaust GoVibe's small Node memory cap.
+# MinIO on 127.0.0.1:9000 is shared with Viable; only govibe-* buckets are exposed here.
+# Live DNS is govibe.com.bd (govibe.inventivelab.bd points at the old VPS — not served here).
+
+# One hop: www → apex (avoids an extra redirect before HTML).
+www.govibe.com.bd {
+	redir https://govibe.com.bd{uri} permanent
+}
+
+govibe.com.bd {
+	encode gzip zstd
+
+	@nextStatic path /_next/static/*
+	header @nextStatic Cache-Control "public, max-age=31536000, immutable"
+
+	# Only the public GoVibe media buckets — never open-ended MinIO proxy.
+	# Do not force Cache-Control here: MinIO already sets long TTL on real
+	# objects, and forcing it on every response also cached empty 404s.
+	# Host = 127.0.0.1:9000 keeps MinIO in path-style mode (bucket/key) whatever
+	# MINIO_DOMAIN the shared instance uses; s3.storage.inventivelab.bd DNS is the old VPS.
+	@mediaApi path /api/media/govibe-product-images/* /api/media/govibe-product-videos/* /api/media/govibe-site-media/*
+	handle @mediaApi {
+		uri strip_prefix /api/media
+		reverse_proxy 127.0.0.1:9000 {
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:3003 {
+			header_up Host {host}
+			header_up X-Real-IP {remote_host}
+		}
+	}
+}

@@ -27,20 +27,32 @@ export type Product = {
    * When false, product is one-size (bags, accessories) — no size UI.
    */
   requiresSize: boolean
+  /**
+   * When true (default), sold-out sizes can be pre-ordered.
+   * Admin can turn this off per product.
+   */
+  preorderEnabled: boolean
   /** Active variants for stock-aware add-to-cart. */
   variants: ProductVariantView[]
   badge: ProductBadge
   description: string
   /** Material/style line under the title (e.g. “suede”). */
   subtitle?: string
-  /** Tip banner above size selectors (e.g. sizing note). */
+  /**
+   * Special instructions text (e.g. sizing tip).
+   * Shown on the PDP only when `specialInstructionsEnabled` is true.
+   */
   note?: string
+  /** When true, show `note` below the buy actions. */
+  specialInstructionsEnabled: boolean
+  /** Product-specific size chart image URL. Overrides the global chart image. */
+  sizeChartUrl?: string
+  /** Storage path for the product size chart image. */
+  sizeChartPath?: string
   /** Materials accordion body. */
   materials?: string
   /** Care / manufacturer accordion body. */
   careInfo?: string
-  /** Resolved URL for the size chart image modal (null/undefined = none). */
-  sizeChartUrl?: string
   featured?: boolean
   weightKg: number
   seoTitle?: string

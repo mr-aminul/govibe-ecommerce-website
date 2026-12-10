@@ -5,6 +5,7 @@ import {
   MARKETING_POPUP_DELAY_MAX,
   MARKETING_POPUP_DELAY_MIN,
   MAX_HERO_SLIDES,
+  MAX_MARKETING_POPUPS,
   type SitePageKey,
 } from '@/lib/website/constants'
 import {
@@ -13,9 +14,11 @@ import {
   DEFAULT_HOME_SECTIONS,
   DEFAULT_MARKETING_POPUP,
   DEFAULT_NAVIGATION_CONTENT,
+  DEFAULT_MARKETING_POPUPS,
   DEFAULT_SITE_CONTENT,
 } from '@/lib/website/defaults'
 import { normalizeSiteHref } from '@/lib/website/marketing-popup'
+import { preferCompressedPromoImage } from '@/lib/website/promo-images'
 import type {
   AboutPageContent,
   AboutStatContent,
@@ -73,13 +76,16 @@ function asHomeSections(value: unknown): HomeSectionsVisibility {
   const row = asRecord(value)
   const keys = Object.keys(DEFAULT_HOME_SECTIONS) as HomeSectionKey[]
   return Object.fromEntries(
-    keys.map((key) => [
-      key,
+    keys.map((key) => {
       // Hero is always on — only editable, never hideable.
-      key === 'hero'
-        ? true
-        : asBoolean(row[key], DEFAULT_HOME_SECTIONS[key]),
-    ]),
+      if (key === 'hero') return [key, true]
+      // Legacy footwear key from the Viable fork.
+      const raw =
+        key === 'everydayCarry' && row.everydayCarry == null
+          ? row.foamCrocs
+          : row[key]
+      return [key, asBoolean(raw, DEFAULT_HOME_SECTIONS[key])]
+    }),
   ) as HomeSectionsVisibility
 }
 
@@ -122,7 +128,7 @@ function asPromo(value: unknown, fallback: PromoCardContent): PromoCardContent {
     eyebrow: asString(row.eyebrow, fallback.eyebrow),
     title: asString(row.title, fallback.title),
     cta: asCta(row.cta, fallback.cta),
-    image: asString(row.image, fallback.image),
+    image: preferCompressedPromoImage(asString(row.image, fallback.image)),
     bgColor: asString(row.bgColor, fallback.bgColor),
   }
 }
@@ -166,7 +172,7 @@ function asSale(
     highlight: asString(row.highlight, fallback.highlight),
     bodyAfter: asString(row.bodyAfter, fallback.bodyAfter),
     cta: asCta(row.cta, fallback.cta),
-    image: asString(row.image, fallback.image),
+    image: preferCompressedPromoImage(asString(row.image, fallback.image)),
     bigText: asString(row.bigText, fallback.bigText),
   }
 }
@@ -178,7 +184,10 @@ export function mergeHomeContent(raw: unknown): HomePageContent {
   const categories = asRecord(root.categories)
   const promoDual = asRecord(root.promoDual)
   const mostPopular = asRecord(root.mostPopular)
-  const foamCrocs = asRecord(root.foamCrocs)
+  // Prefer everydayCarry; fall back to legacy foamCrocs saved before rebrand.
+  const everydayCarry = asRecord(
+    root.everydayCarry != null ? root.everydayCarry : root.foamCrocs,
+  )
   const whatsapp = asRecord(root.whatsapp)
   const brandStrip = asRecord(root.brandStrip)
 
@@ -192,9 +201,12 @@ export function mergeHomeContent(raw: unknown): HomePageContent {
     sections: asHomeSections(root.sections),
     hero: {
       mediaMode: asMediaMode(hero.mediaMode, d.hero.mediaMode),
-      image: asString(hero.image, d.hero.image),
+      image: preferCompressedPromoImage(asString(hero.image, d.hero.image)),
       video: asString(hero.video, d.hero.video),
-      slides: asSlides(hero.slides, d.hero.slides),
+      slides: asSlides(hero.slides, d.hero.slides).map((slide) => ({
+        ...slide,
+        src: preferCompressedPromoImage(slide.src),
+      })),
       slideIntervalMs: Math.max(
         2000,
         asNumber(hero.slideIntervalMs, d.hero.slideIntervalMs || DEFAULT_SLIDE_INTERVAL_MS),
@@ -220,10 +232,10 @@ export function mergeHomeContent(raw: unknown): HomePageContent {
       subtitle: asString(mostPopular.subtitle, d.mostPopular.subtitle),
       productIds: asProductIds(mostPopular.productIds, d.mostPopular.productIds),
     },
-    foamCrocs: {
-      title: asString(foamCrocs.title, d.foamCrocs.title),
-      subtitle: asString(foamCrocs.subtitle, d.foamCrocs.subtitle),
-      productIds: asProductIds(foamCrocs.productIds, d.foamCrocs.productIds),
+    everydayCarry: {
+      title: asString(everydayCarry.title, d.everydayCarry.title),
+      subtitle: asString(everydayCarry.subtitle, d.everydayCarry.subtitle),
+      productIds: asProductIds(everydayCarry.productIds, d.everydayCarry.productIds),
     },
     saleBanner: asSale(root.saleBanner, d.saleBanner),
     whatsapp: {
@@ -240,7 +252,9 @@ export function mergeHomeContent(raw: unknown): HomePageContent {
       title: asString(brandStrip.title, d.brandStrip.title),
       body: asString(brandStrip.body, d.brandStrip.body),
       cta: asCta(brandStrip.cta, d.brandStrip.cta),
-      image: asString(brandStrip.image, d.brandStrip.image),
+      image: preferCompressedPromoImage(
+        asString(brandStrip.image, d.brandStrip.image),
+      ),
     },
     trust: asTrust(root.trust, d.trust),
   }
@@ -287,7 +301,10 @@ function asPopupFrequency(
   return fallback
 }
 
-export function mergeMarketingPopup(raw: unknown): MarketingPopupContent {
+export function mergeMarketingPopup(
+  raw: unknown,
+  fallbackId = DEFAULT_MARKETING_POPUP.id,
+): MarketingPopupContent {
   const d = DEFAULT_MARKETING_POPUP
   const row = asRecord(raw)
   const delay = Math.min(
@@ -301,6 +318,7 @@ export function mergeMarketingPopup(raw: unknown): MarketingPopupContent {
   )
 
   return {
+    id: asString(row.id, fallbackId) || fallbackId,
     enabled: asBoolean(row.enabled, d.enabled),
     image: asString(row.image, d.image),
     alt: asString(row.alt, d.alt),
@@ -382,6 +400,34 @@ export function mergeNavigationContent(raw: unknown): NavigationContent {
   }
 }
 
+/**
+ * Prefer `marketingPopups` array; migrate legacy single `marketingPopup` object.
+ */
+export function mergeMarketingPopups(raw: unknown, legacySingle?: unknown): MarketingPopupContent[] {
+  if (Array.isArray(raw)) {
+    const seen = new Set<string>()
+    const list: MarketingPopupContent[] = []
+    for (let index = 0; index < raw.length; index++) {
+      if (list.length >= MAX_MARKETING_POPUPS) break
+      const popup = mergeMarketingPopup(raw[index], `popup-${index + 1}`)
+      let id = popup.id
+      if (seen.has(id)) {
+        id = `${id}-${index + 1}`
+      }
+      seen.add(id)
+      list.push({ ...popup, id })
+    }
+    return list
+  }
+
+  // Legacy single-object shape stored before multi-popup support.
+  if (legacySingle && typeof legacySingle === 'object' && !Array.isArray(legacySingle)) {
+    return [mergeMarketingPopup(legacySingle, 'legacy')]
+  }
+
+  return [...DEFAULT_MARKETING_POPUPS]
+}
+
 export function mergeSiteContent(raw: unknown): SiteContent {
   const d = DEFAULT_SITE_CONTENT
   const root = asRecord(raw)
@@ -427,7 +473,8 @@ export function mergeSiteContent(raw: unknown): SiteContent {
         d.productPromises.authenticText,
       ),
     },
-    marketingPopup: mergeMarketingPopup(root.marketingPopup),
+    sizeChartImage: asString(root.sizeChartImage, d.sizeChartImage),
+    marketingPopups: mergeMarketingPopups(root.marketingPopups, root.marketingPopup),
   }
 }
 

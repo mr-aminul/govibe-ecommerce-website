@@ -1,9 +1,32 @@
+import { DEFAULT_MARKETING_POPUP } from '@/lib/website/defaults'
 import type { MarketingPopupContent } from '@/lib/website/types'
 
 const STORAGE_PREFIX = 'govibe-marketing-popup'
 
+function newId(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID().slice(0, 8)
+  }
+  return String(Date.now())
+}
+
+/** Fresh campaign for the admin “Add popup” action. */
+export function createMarketingPopup(
+  overrides: Partial<MarketingPopupContent> = {},
+): MarketingPopupContent {
+  const id = newId()
+  return {
+    ...DEFAULT_MARKETING_POPUP,
+    campaignKey: id,
+    enabled: false,
+    ...overrides,
+    id: overrides.id ?? id,
+  }
+}
+
 /** Store / staging hosts — full URLs from these become path-only links. */
 const OWN_SITE_HOSTS = new Set([
+  'govibe.com.bd',
   'govibe.inventivelab.bd',
   'localhost',
 ])
@@ -22,8 +45,8 @@ function normalizeHostname(hostname: string): string {
 
 /**
  * Accept relative paths or full URLs from GoVibe domains.
- * `https://govibe.inventivelab.bd/test` → `/test`
- * `https://govibe.inventivelab.bd/testpush` → `/testpush`
+ * `https://govibe.com.bd/test` → `/test`
+ * `https://govibe.com.bd/testpush` → `/testpush`
  * Other absolute URLs (http/https) are kept for external click-through.
  */
 export function normalizeSiteHref(raw: string): string {

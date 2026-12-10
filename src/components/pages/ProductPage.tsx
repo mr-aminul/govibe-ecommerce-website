@@ -19,7 +19,12 @@ import { productBadgeClassName } from '@/lib/catalog/badge'
 import { DiscountChip } from '@/components/DiscountChip'
 import { galleryForColorway } from '@/lib/catalog/gallery'
 import { colorwayKey } from '@/lib/catalog/colorway'
-import { productColorways } from '@/lib/catalog/product-colorways'
+import {
+  expandProductsByColorway,
+  productColorways,
+  productPath,
+} from '@/lib/catalog/product-colorways'
+import { RELATED_PRODUCTS_DISPLAY_CAP } from '@/lib/catalog/constants'
 import { formatSizeLabel } from '@/lib/catalog/sizing'
 import type { Product } from '@/lib/catalog/types'
 import { enterTransition } from '@/lib/motion'
@@ -28,38 +33,65 @@ import { useSiteSettings } from '@/context/SiteSettingsContext'
 import { ProductAccordion } from '@/components/ProductAccordion'
 import { ProductCard } from '@/components/ProductCard'
 import { ProductImageZoom } from '@/components/ProductImageZoom'
-import { SizeChartModal } from '@/components/SizeChartModal'
+import { SafeImage } from '@/components/SafeImage'
+import { SizeGuideDrawer } from '@/components/SizeGuideDrawer'
 import { SizeOptionButton } from '@/components/SizeOptionButton'
-import { trackAddToCart, trackViewItem } from '@/lib/analytics/events'
+import { resolveSiteMediaUrl } from '@/lib/website/media-url'
+import {
+  trackAddToCart,
+  trackAddToWishlist,
+  trackViewItem,
+} from '@/lib/analytics/events'
+import {
+  isProductPreorderEnabled,
+  PREORDER_ADVANCE_BDT,
+} from '@/lib/orders/preorder'
 
 type SizeUnit = 'EU' | 'UK'
 
 export function ProductPage({
   product,
   related,
+  initialColor,
   relatedAuto = false,
 }: {
   product: Product
   related: Product[]
+  /** Colorway key from `?color=` (PLP deep-link). */
+  initialColor?: string | null
   /** Auto mode: horizontal strip of top sellers then the rest. */
   relatedAuto?: boolean
 }) {
   const { addToCart, startBuyNow, toggleWishlist, isWishlisted } = useCart()
-  const { productPromises } = useSiteSettings()
+  const { productPromises, sizeChartImage } = useSiteSettings()
   const router = useRouter()
   const reduceMotion = useReducedMotion()
   const [size, setSize] = useState<number | null>(null)
   const [sizeUnit, setSizeUnit] = useState<SizeUnit>('EU')
-  const [colorIndex, setColorIndex] = useState<number | null>(0)
   const [imageIndex, setImageIndex] = useState(0)
   const [added, setAdded] = useState(false)
   const [error, setError] = useState('')
-  const [sizeChartOpen, setSizeChartOpen] = useState(false)
+  const [sizeGuideOpen, setSizeGuideOpen] = useState(false)
 
   const colorOptions = useMemo(() => productColorways(product), [product])
 
+  const [colorIndex, setColorIndex] = useState<number | null>(() => {
+    if (initialColor) {
+      const idx = colorOptions.findIndex(
+        (c) => c.key === colorwayKey(initialColor),
+      )
+      if (idx >= 0) return idx
+    }
+    return colorOptions.length > 0 ? 0 : null
+  })
+
   const selectedColor =
     colorIndex != null ? colorOptions[colorIndex] : undefined
+
+  const relatedListings = useMemo(
+    () => expandProductsByColorway(related, RELATED_PRODUCTS_DISPLAY_CAP),
+    [related],
+  )
   const hasSingleColor = colorOptions.length <= 1
   const sizesForColor = useMemo(() => {
     if (!selectedColor) return product.sizes
@@ -72,6 +104,8 @@ export function ProductPage({
       : product.sizes
   }, [product, selectedColor])
 
+  const preorderEnabled = isProductPreorderEnabled(product.preorderEnabled)
+
   const inStockSizesForColor = useMemo(() => {
     const matched = product.variants
       .filter((v) => {
@@ -83,40 +117,63 @@ export function ProductPage({
     return [...new Set(matched)].sort((a, b) => a - b)
   }, [product.variants, selectedColor])
 
-  const isSizeAvailable = (sizeEu: number) =>
+  const preorderSizesForColor = useMemo(() => {
+    if (!preorderEnabled) return [] as number[]
+    const matched = product.variants
+      .filter((v) => {
+        if (v.stock >= 1 || v.sizeEu <= 0) return false
+        if (!selectedColor) return true
+        return colorwayKey(v.color) === selectedColor.key
+      })
+      .map((v) => v.sizeEu)
+    return [...new Set(matched)].sort((a, b) => a - b)
+  }, [product.variants, selectedColor, preorderEnabled])
+
+  const selectableSizesForColor = useMemo(
+    () =>
+      [...new Set([...inStockSizesForColor, ...preorderSizesForColor])].sort(
+        (a, b) => a - b,
+      ),
+    [inStockSizesForColor, preorderSizesForColor],
+  )
+
+  const isSizeInStock = (sizeEu: number) =>
     inStockSizesForColor.includes(sizeEu)
+  const isSizePreorder = (sizeEu: number) =>
+    !isSizeInStock(sizeEu) && preorderSizesForColor.includes(sizeEu)
 
   const hasSingleSize =
-    sizesForColor.length === 1 && inStockSizesForColor.length === 1
+    sizesForColor.length === 1 && selectableSizesForColor.length === 1
   const showColorPicker = colorOptions.length > 1
   // Show the grid when there are multiple sizes, or a lone out-of-stock size
   // so shoppers can still see what exists but is unavailable.
   const showSizePicker =
     product.requiresSize !== false &&
     (sizesForColor.length > 1 ||
-      (sizesForColor.length === 1 && inStockSizesForColor.length === 0))
-  const isProductUnavailable = useMemo(
-    () =>
-      product.variants.length === 0 ||
-      product.variants.every((variant) => variant.stock < 1),
-    [product.variants],
-  )
+      (sizesForColor.length === 1 && selectableSizesForColor.length === 0))
+  const isProductUnavailable = useMemo(() => {
+    if (product.variants.length === 0) return true
+    if (product.variants.some((variant) => variant.stock >= 1)) return false
+    return !preorderEnabled
+  }, [product.variants, preorderEnabled])
 
   // Colorway can be fully sold out even when other colors still have stock.
   const hasSelectableVariant = useMemo(() => {
     if (product.requiresSize !== false) {
-      return inStockSizesForColor.length > 0
+      return selectableSizesForColor.length > 0
     }
-    return product.variants.some(
-      (variant) =>
-        variant.stock >= 1 &&
-        (!selectedColor || colorwayKey(variant.color) === selectedColor.key),
-    )
+    return product.variants.some((variant) => {
+      const matchesColor =
+        !selectedColor || colorwayKey(variant.color) === selectedColor.key
+      if (!matchesColor) return false
+      return variant.stock >= 1 || preorderEnabled
+    })
   }, [
     product.requiresSize,
     product.variants,
-    inStockSizesForColor,
+    selectableSizesForColor,
     selectedColor,
+    preorderEnabled,
   ])
 
   const isPurchaseUnavailable = isProductUnavailable || !hasSelectableVariant
@@ -131,17 +188,36 @@ export function ProductPage({
     if (colorOptions.length === 1) setColorIndex(0)
   }, [colorOptions.length])
 
+  // Keep color in sync when landing from a different PLP colorway tile.
+  useEffect(() => {
+    if (!initialColor || colorOptions.length === 0) return
+    const idx = colorOptions.findIndex(
+      (c) => c.key === colorwayKey(initialColor),
+    )
+    if (idx >= 0) setColorIndex(idx)
+  }, [initialColor, colorOptions])
+
+  const selectColor = (index: number) => {
+    const next = colorOptions[index]
+    setColorIndex(index)
+    setSize(null)
+    setImageIndex(0)
+    setError('')
+    if (!next) return
+    router.replace(productPath(product.slug, next.key), { scroll: false })
+  }
+
   useEffect(() => {
     if (product.requiresSize === false) return
     if (hasSingleSize) {
-      setSize(inStockSizesForColor[0]!)
+      setSize(selectableSizesForColor[0]!)
       return
     }
-    // Drop a size that no longer exists or is out of stock for the new colorway.
-    if (size != null && !inStockSizesForColor.includes(size)) {
+    // Drop a size that no longer exists or cannot be bought / pre-ordered.
+    if (size != null && !selectableSizesForColor.includes(size)) {
       setSize(null)
     }
-  }, [product.requiresSize, hasSingleSize, inStockSizesForColor, size])
+  }, [product.requiresSize, hasSingleSize, selectableSizesForColor, size])
 
   const gallery = useMemo(() => {
     return galleryForColorway(
@@ -175,51 +251,97 @@ export function ProductPage({
     const resolvedSize =
       size ??
       (product.requiresSize !== false && hasSingleSize
-        ? inStockSizesForColor[0]!
+        ? selectableSizesForColor[0]!
         : null)
 
-    if (product.requiresSize !== false) {
-      if (resolvedSize == null) {
-        setError('Select a size')
-        return null
-      }
-
-      const variant =
-        product.variants.find((v) => {
-          return (
-            v.sizeEu === resolvedSize &&
-            (!color || colorwayKey(v.color) === color.key) &&
-            v.stock > 0
-          )
-        }) ??
-        product.variants.find(
-          (v) => v.sizeEu === resolvedSize && v.stock > 0,
+    const matchVariant = (preferInStock: boolean) => {
+      if (product.requiresSize !== false) {
+        if (resolvedSize == null) return null
+        return (
+          product.variants.find((v) => {
+            const matchesSize = v.sizeEu === resolvedSize
+            const matchesColor =
+              !color || colorwayKey(v.color) === color.key
+            const matchesStock = preferInStock ? v.stock > 0 : v.stock < 1
+            return matchesSize && matchesColor && matchesStock
+          }) ??
+          product.variants.find((v) => {
+            const matchesSize = v.sizeEu === resolvedSize
+            const matchesStock = preferInStock ? v.stock > 0 : true
+            return matchesSize && matchesStock
+          })
         )
-
-      if (!variant) {
-        setError('That size is out of stock')
-        return null
       }
 
-      setError('')
-      return variant
+      return (
+        product.variants.find((v) => {
+          const matchesColor =
+            !color || colorwayKey(v.color) === color.key
+          const matchesStock = preferInStock ? v.stock > 0 : v.stock < 1
+          return matchesColor && matchesStock
+        }) ??
+        product.variants.find((v) => (preferInStock ? v.stock > 0 : true))
+      )
     }
 
-    const variant =
-      product.variants.find((v) => {
-        return (
-          (!color || colorwayKey(v.color) === color.key) && v.stock > 0
-        )
-      }) ?? product.variants.find((v) => v.stock > 0)
-
-    if (!variant) {
-      setError('Out of stock')
+    if (product.requiresSize !== false && resolvedSize == null) {
+      setError('Select a size')
       return null
     }
 
-    setError('')
-    return variant
+    const inStockVariant = matchVariant(true)
+    if (inStockVariant) {
+      setError('')
+      return inStockVariant
+    }
+
+    if (preorderEnabled) {
+      const preorderVariant = matchVariant(false)
+      if (preorderVariant) {
+        setError('')
+        return preorderVariant
+      }
+    }
+
+    setError(
+      product.requiresSize !== false
+        ? 'That size is out of stock'
+        : 'Out of stock',
+    )
+    return null
   }
+
+  // Entire colorway is sold out but still bookable — don't wait for a size tap
+  // before switching CTAs from "Buy now" to "Pre-order".
+  const colorwayIsPreorderOnly =
+    preorderEnabled &&
+    inStockSizesForColor.length === 0 &&
+    preorderSizesForColor.length > 0
+
+  const selectedIsPreorder = useMemo(() => {
+    if (!preorderEnabled) return false
+    if (product.requiresSize !== false) {
+      if (size != null) return isSizePreorder(size)
+      return colorwayIsPreorderOnly
+    }
+    return (
+      !product.variants.some(
+        (v) =>
+          v.stock >= 1 &&
+          (!selectedColor || colorwayKey(v.color) === selectedColor.key),
+      ) && hasSelectableVariant
+    )
+  }, [
+    preorderEnabled,
+    product.requiresSize,
+    product.variants,
+    size,
+    colorwayIsPreorderOnly,
+    inStockSizesForColor,
+    preorderSizesForColor,
+    selectedColor,
+    hasSelectableVariant,
+  ])
 
   const trackSelectedVariantAdd = (variantSize: number) => {
     trackAddToCart({
@@ -260,9 +382,18 @@ export function ProductPage({
 
   return (
     <div className="mx-auto w-[90%] py-6 md:py-8">
+      {/* Mobile: one clean back link. Desktop: full breadcrumb trail. */}
+      <Link
+        href="/shop"
+        className="inline-flex items-center gap-2 text-[13px] font-medium text-mute transition hover:text-ink md:hidden"
+      >
+        <ArrowLeft className="h-4 w-4" />
+        Back to shop
+      </Link>
+
       <nav
         aria-label="Breadcrumb"
-        className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-mute"
+        className="hidden flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-mute md:flex"
       >
         <Link href="/" className="transition hover:text-ink">
           Home
@@ -282,14 +413,6 @@ export function ProductPage({
         <span className="text-ink">{product.name}</span>
       </nav>
 
-      <Link
-        href="/shop"
-        className="mt-4 inline-flex items-center gap-2 text-[13px] font-medium text-mute transition hover:text-ink md:hidden"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Back to shop
-      </Link>
-
       <div className="mt-5 grid grid-cols-1 gap-8 lg:grid-cols-[auto_minmax(22rem,1fr)] lg:items-start lg:gap-10 xl:gap-12">
         <motion.div
           initial={reduceMotion ? false : { opacity: 0, scale: 0.98 }}
@@ -298,42 +421,13 @@ export function ProductPage({
           className="min-w-0 max-w-full lg:sticky lg:top-[calc(4.5rem+1rem)] lg:w-max"
         >
           {/*
-            Square frame sized to leftover viewport height. Thumbs are capped to
-            the same height (scrollable) so they never stretch the main image.
+            Mobile: full-width square image, thumbs in a horizontal row below.
+            Desktop: thumbs on the left; square frame sized to leftover height.
+            Use a definite svh width on lg+ (not % of a w-max parent) so the
+            main image cannot collapse to zero.
           */}
-          <div className="flex max-w-full items-start gap-3">
-            {gallery.length > 0 ? (
-              <div
-                className="flex w-14 shrink-0 flex-col gap-2 overflow-y-auto overscroll-contain sm:w-16"
-                style={{ maxHeight: 'calc(100svh - 13rem)' }}
-              >
-                {gallery.map((src, i) => (
-                  <button
-                    key={src + i}
-                    type="button"
-                    onClick={() => setImageIndex(i)}
-                    className={`relative aspect-square w-full shrink-0 overflow-hidden rounded-xl border bg-white ${
-                      imageIndex === i ? 'border-navy' : 'border-cloud'
-                    }`}
-                  >
-                    <img
-                      src={src}
-                      alt=""
-                      className="absolute inset-0 h-full w-full object-cover"
-                    />
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            <div
-              className="relative shrink-0 overflow-hidden rounded-[1.5rem] bg-white"
-              style={{
-                width: 'calc(100svh - 13rem)',
-                maxWidth: '100%',
-                aspectRatio: '1 / 1',
-                height: 'auto',
-              }}
-            >
+          <div className="flex max-w-full flex-col gap-3 lg:flex-row lg:items-start">
+            <div className="relative aspect-square w-full min-w-0 overflow-hidden rounded-[1.5rem] bg-white lg:w-[calc(100svh-13rem)] lg:max-w-full lg:shrink-0">
               <ProductImageZoom
                 src={
                   gallery[Math.min(imageIndex, gallery.length - 1)] ??
@@ -350,11 +444,35 @@ export function ProductPage({
                 ) : null}
               </ProductImageZoom>
             </div>
+            {gallery.length > 0 ? (
+              <div className="flex gap-2 overflow-x-auto overscroll-contain pb-1 lg:order-first lg:w-16 lg:max-h-[calc(100svh-13rem)] lg:shrink-0 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:pb-0">
+                {gallery.map((src, i) => (
+                  <button
+                    key={src + i}
+                    type="button"
+                    onClick={() => setImageIndex(i)}
+                    className={`relative aspect-square h-14 w-14 shrink-0 overflow-hidden rounded-xl border bg-white sm:h-16 sm:w-16 lg:h-auto lg:w-full ${
+                      imageIndex === i ? 'border-navy' : 'border-cloud'
+                    }`}
+                  >
+                    <SafeImage
+                      src={src}
+                      alt=""
+                      maxWidth={128}
+                      loading="lazy"
+                      className="absolute inset-0 h-full w-full object-cover"
+                    />
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
           {product.videoUrl ? (
             <video
               controls
-              className="mt-3 w-full max-w-[calc(100svh-13rem)] rounded-[1.25rem] bg-ink/5"
+              preload="none"
+              playsInline
+              className="mt-3 w-full rounded-[1.25rem] bg-ink/5 lg:max-w-[calc(100svh-13rem)]"
               src={product.videoUrl}
             />
           ) : null}
@@ -386,9 +504,6 @@ export function ProductPage({
             ) : null}
             <DiscountChip price={product.price} compareAt={product.compareAt} />
           </div>
-          <p className="mt-1 text-[12px] text-mute">
-            Prices in BDT · Delivery calculated at checkout
-          </p>
 
           {showColorPicker ? (
             <div className="mt-8">
@@ -407,12 +522,7 @@ export function ProductPage({
                     type="button"
                     aria-label={c.name ? `Color ${c.name}` : `Color ${i + 1}`}
                     title={c.name ?? undefined}
-                    onClick={() => {
-                      setColorIndex(i)
-                      setSize(null)
-                      setImageIndex(0)
-                      setError('')
-                    }}
+                    onClick={() => selectColor(i)}
                     className={`relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border bg-white transition ${
                       colorIndex === i
                         ? 'border-navy'
@@ -421,9 +531,11 @@ export function ProductPage({
                     aria-pressed={colorIndex === i}
                   >
                     {c.imageUrl ? (
-                      <img
+                      <SafeImage
                         src={c.imageUrl}
                         alt=""
+                        maxWidth={96}
+                        loading="lazy"
                         className="absolute inset-0 h-full w-full object-cover"
                       />
                     ) : c.colorHex ? (
@@ -454,12 +566,19 @@ export function ProductPage({
               <Info className="mt-0.5 h-4 w-4 shrink-0 text-spark" />
               <p>{unavailableMessage}</p>
             </div>
-          ) : null}
-
-          {product.note ? (
-            <div className="mt-6 flex items-start gap-2.5 rounded-xl bg-sky-50 px-3.5 py-3 text-[13px] leading-snug text-ink">
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
-              <p>{product.note}</p>
+          ) : selectedIsPreorder ? (
+            <div className="mt-6 flex items-start gap-2.5 rounded-xl bg-navy/5 px-3.5 py-3 text-[13px] leading-snug text-ink">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-navy" />
+              <p>
+                {size != null || product.requiresSize === false
+                  ? 'This size is sold out. '
+                  : 'Currently sold out. '}
+                Pre-order with a{' '}
+                <span className="font-semibold">
+                  {formatPrice(PREORDER_ADVANCE_BDT)}
+                </span>{' '}
+                advance — pay the rest when it ships.
+              </p>
             </div>
           ) : null}
 
@@ -482,15 +601,13 @@ export function ProductPage({
                   </span>
                 </p>
                 <div className="flex items-center gap-3">
-                  {product.sizeChartUrl ? (
-                    <button
-                      type="button"
-                      onClick={() => setSizeChartOpen(true)}
-                      className="text-[12px] font-medium text-navy underline-offset-2 hover:underline"
-                    >
-                      Size chart
-                    </button>
-                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => setSizeGuideOpen(true)}
+                    className="text-[12px] font-medium text-navy underline-offset-2 hover:underline"
+                  >
+                    Size chart
+                  </button>
                   {showSizePicker ? (
                     <div
                       role="group"
@@ -521,7 +638,8 @@ export function ProductPage({
                     <SizeOptionButton
                       key={s}
                       label={formatSizeLabel(s, sizeUnit)}
-                      available={isSizeAvailable(s)}
+                      available={isSizeInStock(s)}
+                      preorder={isSizePreorder(s)}
                       selected={size === s}
                       onSelect={() => {
                         setSize(s)
@@ -542,7 +660,18 @@ export function ProductPage({
           <div className="mt-8 flex flex-wrap gap-3">
             <button
               type="button"
-              onClick={() => toggleWishlist(product.id)}
+              onClick={() => {
+                if (!wished) {
+                  trackAddToWishlist({
+                    item_id: product.id,
+                    item_name: product.name,
+                    item_category: product.categoryLabel || product.category,
+                    price: product.price,
+                    quantity: 1,
+                  })
+                }
+                toggleWishlist(product.id)
+              }}
               className="inline-flex h-[50px] w-[50px] items-center justify-center rounded-full border border-cloud transition hover:border-navy/30"
               aria-label="Wishlist"
             >
@@ -567,7 +696,7 @@ export function ProductPage({
               ) : (
                 <>
                   <ShoppingCart className="h-4 w-4" />
-                  Add to cart
+                  {selectedIsPreorder ? 'Pre-order' : 'Add to cart'}
                 </>
               )}
             </button>
@@ -577,9 +706,20 @@ export function ProductPage({
               disabled={isPurchaseUnavailable}
               className="inline-flex min-w-[140px] flex-1 items-center justify-center gap-2 rounded-full bg-navy px-6 py-3.5 text-[14px] font-semibold text-white transition hover:bg-navy-soft disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-navy sm:flex-none"
             >
-              {isPurchaseUnavailable ? 'Out of stock' : 'Buy now'}
+              {isPurchaseUnavailable
+                ? 'Out of stock'
+                : selectedIsPreorder
+                  ? 'Pre-order now'
+                  : 'Buy now'}
             </button>
           </div>
+
+          {product.specialInstructionsEnabled && product.note ? (
+            <div className="mt-5 flex items-start gap-2.5 rounded-xl bg-sky-50 px-3.5 py-3 text-[13px] leading-snug text-ink">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
+              <p>{product.note}</p>
+            </div>
+          ) : null}
 
           <ul className="mt-8 space-y-3">
             <li className="flex items-start gap-3 text-[13px] leading-relaxed text-mute">
@@ -648,32 +788,44 @@ export function ProductPage({
           </h2>
           {relatedAuto ? (
             <div className="mt-8 flex gap-4 overflow-x-auto pb-2 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {related.map((p, i) => (
+              {relatedListings.map((listing, i) => (
                 <div
-                  key={p.id}
+                  key={listing.listingKey}
                   className="w-[min(44vw,11.5rem)] shrink-0 sm:w-44"
                 >
-                  <ProductCard product={p} index={i} />
+                  <ProductCard
+                    product={listing.product}
+                    colorwayKey={listing.colorwayKey}
+                    index={i}
+                  />
                 </div>
               ))}
             </div>
           ) : (
             <div className="mt-8 grid grid-cols-2 gap-x-4 gap-y-10 sm:grid-cols-4">
-              {related.map((p, i) => (
-                <ProductCard key={p.id} product={p} index={i} />
+              {relatedListings.map((listing, i) => (
+                <ProductCard
+                  key={listing.listingKey}
+                  product={listing.product}
+                  colorwayKey={listing.colorwayKey}
+                  index={i}
+                />
               ))}
             </div>
           )}
         </section>
       )}
 
-      {product.sizeChartUrl ? (
-        <SizeChartModal
-          open={sizeChartOpen}
-          onClose={() => setSizeChartOpen(false)}
-          imageUrl={product.sizeChartUrl}
-        />
-      ) : null}
+      <SizeGuideDrawer
+        open={sizeGuideOpen}
+        onClose={() => setSizeGuideOpen(false)}
+        chartImageUrl={
+          product.sizeChartUrl ||
+          (sizeChartImage
+            ? resolveSiteMediaUrl(sizeChartImage, '')
+            : undefined)
+        }
+      />
     </div>
   )
 }

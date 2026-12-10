@@ -18,7 +18,11 @@ import {
   deleteObjects,
   isObjectStoreConfigured,
 } from '@/lib/media/object-store'
-import { mediaObjectPathsIncludingVariants } from '@/lib/media/variants'
+import {
+  deleteImageWithVariants,
+  mediaObjectPathsIncludingVariants,
+} from '@/lib/media/variants'
+import { isProductSizeChartObject } from '@/lib/catalog/size-chart-path'
 import { createClient } from '@/lib/db/server'
 
 const BULK_PRODUCT_ACTION_LIMIT = 50
@@ -615,6 +619,21 @@ export async function updateProduct(
       : requiresSizeRaw === 'on' ||
         requiresSizeRaw === 'true' ||
         requiresSizeRaw === '1'
+  const preorderEnabledRaw = formData.get('preorder_enabled')
+  const preorderEnabled =
+    preorderEnabledRaw == null
+      ? true
+      : preorderEnabledRaw === 'on' ||
+        preorderEnabledRaw === 'true' ||
+        preorderEnabledRaw === '1'
+  const specialInstructionsEnabled =
+    formData.get('special_instructions_enabled') === 'on' ||
+    formData.get('special_instructions_enabled') === 'true' ||
+    formData.get('special_instructions_enabled') === '1'
+  const useCustomSizeChart =
+    formData.get('use_custom_size_chart') === 'on' ||
+    formData.get('use_custom_size_chart') === 'true' ||
+    formData.get('use_custom_size_chart') === '1'
 
   if (!name) return { ok: false, error: 'Name is required.' }
   if (!isValidSlug(slug)) {
@@ -637,9 +656,19 @@ export async function updateProduct(
 
   const { data: existing } = await db
     .from('products')
-    .select('slug')
+    .select('slug, size_chart_path')
     .eq('id', productId)
     .maybeSingle()
+
+  if (useCustomSizeChart && !existing?.size_chart_path?.trim()) {
+    return {
+      ok: false,
+      error: 'Upload a custom size chart image, or switch back to Global.',
+    }
+  }
+
+  const previousSizeChartPath = existing?.size_chart_path?.trim() || null
+  const nextSizeChartPath = useCustomSizeChart ? previousSizeChartPath : null
 
   const { error } = await db
     .from('products')
@@ -661,6 +690,10 @@ export async function updateProduct(
       featured,
       active,
       requires_size: requiresSize,
+      preorder_enabled: preorderEnabled,
+      special_instructions_enabled: specialInstructionsEnabled,
+      size_chart_table: null,
+      size_chart_path: nextSizeChartPath,
     })
     .eq('id', productId)
 
@@ -669,6 +702,14 @@ export async function updateProduct(
       return { ok: false, error: 'That slug is already in use.' }
     }
     return { ok: false, error: error.message }
+  }
+
+  if (
+    !useCustomSizeChart &&
+    isProductSizeChartObject(previousSizeChartPath) &&
+    isObjectStoreConfigured()
+  ) {
+    await deleteImageWithVariants(PRODUCT_IMAGE_BUCKET, previousSizeChartPath!)
   }
 
   revalidateProductSurfaces(slug, existing?.slug)
@@ -763,7 +804,7 @@ export async function deleteProduct(productId: string): Promise<ActionResult> {
 
   const { data: product, error: loadError } = await db
     .from('products')
-    .select('id, slug, name')
+    .select('id, slug, name, size_chart_path')
     .eq('id', productId)
     .maybeSingle()
 
@@ -787,6 +828,14 @@ export async function deleteProduct(productId: string): Promise<ActionResult> {
     }
     if (row.media_type === 'video') videoPaths.push(row.storage_path)
     else imagePaths.push(row.storage_path)
+  }
+  const sizeChartPath = product.size_chart_path?.trim()
+  if (
+    sizeChartPath &&
+    !sizeChartPath.startsWith('/') &&
+    !sizeChartPath.startsWith('http')
+  ) {
+    imagePaths.push(sizeChartPath)
   }
 
   // Strip this product from other products' related lists before delete.
